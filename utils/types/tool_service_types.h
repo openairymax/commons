@@ -32,6 +32,9 @@ extern "C" {
 
 typedef struct tool_service tool_service_t;
 
+/* O-1：取消令牌不透明前向声明（真正定义在 utils/sync/cancel_token.h）。 */
+struct airy_cancel_token;
+
 /**
  * @brief Tool access type (improvement 1 P1d: parallel-tool concurrency gating).
  *
@@ -93,6 +96,9 @@ typedef struct {
     /* N-9：调用方预指定的审批请求标识。非空时交互审批用它作 pending 键，
      * 裁决回帧才能经同一凭据对上本次执行；缺位时由 tool_d 自生成。 */
     const char *approval_request_id;
+    /* O-1：取消令牌（不参与序列化）。非空时执行面把它透传到平台捕获层，
+     * 取消会真正终止子进程；NULL = 旧语义（仅协作取消）。 */
+    struct airy_cancel_token *cancel_token;
 } tool_execute_request_t;
 
 /**
