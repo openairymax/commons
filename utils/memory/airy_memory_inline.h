@@ -30,7 +30,14 @@ static inline size_t airy_mem_block_size(const void *ptr)
     return ptr ? (size_t)malloc_size(ptr) : 0;
 }
 #elif defined(__linux__) && defined(__GLIBC__)
-#include <malloc.h>
+/*
+ * 不包含 <malloc.h>：合规严格模式（AIRY_COMPLIANCE_STRICT）下
+ * banned_functions.h 已 #pragma GCC poison malloc/calloc/realloc/free，
+ * 包含该头会让 libc 原型声明本身触发 poison，编译直接失败（CI Gate 1
+ * 实证）。malloc_usable_size 是 glibc 的稳定 ABI 符号，按原型声明即可，
+ * 不引入被 poison 的标识符。
+ */
+extern size_t malloc_usable_size(void *__ptr);
 static inline size_t airy_mem_block_size(const void *ptr)
 {
     return ptr ? (size_t)malloc_usable_size((void *)ptr) : 0;
