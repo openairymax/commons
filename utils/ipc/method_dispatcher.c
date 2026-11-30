@@ -12,6 +12,7 @@
 #include "airy_memory.h"
 #include "method_dispatcher.h"
 #include "svc_logger.h"
+#include "trace.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -197,7 +198,10 @@ int method_dispatcher_dispatch(method_dispatcher_t *disp, cJSON *request,
     method_fn handler = disp->handlers[index].handler;
     void *data = disp->handlers[index].user_data ? disp->handlers[index].user_data : user_data;
 
+    /* 热路径埋点：每个 RPC 方法调用一个 span（trace 内部有上限保护）。 */
+    airy_trace_span_t *span = airy_trace_begin(method, NULL);
     handler(params, id, data);
+    airy_trace_end(span);
 
     AIRY_FREE(method);
     if (params)

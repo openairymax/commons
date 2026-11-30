@@ -69,6 +69,31 @@ int airy_native_sandbox_landlock_available(void);
  */
 int airy_native_sandbox_apply(const airy_native_sandbox_t *sb);
 
+/**
+ * @brief 单条 seccomp 规则（syscall 号 + 放行/拒绝）。
+ */
+typedef struct airy_seccomp_rule {
+    unsigned int syscall_nr; /**< Linux syscall 号（__NR_*） */
+    int allow;               /**< 1 = 放行；0 = 返回 EPERM 拒绝 */
+} airy_seccomp_rule_t;
+
+/**
+ * @brief 仅安装 seccomp BPF 过滤层（不含 Landlock）。
+ *
+ * 供需要"策略由调用方定义"的模块（如 cupolas 运行时防护）使用：
+ * 按 rules 逐条生成 BPF 判定，未命中时按 default_allow 放行或拒绝。
+ * 成功后对当前进程不可回退。
+ *
+ * @param rules [in] 规则数组（可 NULL，count 须为 0）
+ * @param count [in] 规则数（上限 1000，受 BPF 指令数约束）
+ * @param default_allow [in] 1 = 默认放行；0 = 默认拒绝（EPERM）
+ * @return 0 = 已安装；非 0 = 失败（含平台不支持、规则未知、无 CAP）
+ * @note Thread-safe: 否（仅进程单线程上下文调用）
+ */
+int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+                                int default_allow);
+
+
 #ifdef __cplusplus
 }
 #endif

@@ -32,6 +32,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -354,6 +355,80 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
     return 0;
 }
 
+#if defined(AIRY_HAVE_SECCOMP)
+
+int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+                                int default_allow)
+{
+#if AIRY_SANDBOX_AUDIT_ARCH
+    if (!rules && count != 0)
+        return -1;
+    /* BPF 指令上限 4096：3 arch + 3*count + 1 尾部。 */
+    if (count > 1000)
+        return -1;
+
+    size_t need = 3 * count + 4;
+    struct sock_filter *filter =
+        (struct sock_filter *)calloc(need, sizeof(struct sock_filter));
+    if (!filter)
+        return -1;
+
+    const size_t off_arch = offsetof(struct seccomp_data, arch);
+    const size_t off_nr = offsetof(struct seccomp_data, nr);
+    size_t n = 0;
+
+    filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_LD | BPF_W | BPF_ABS, off_arch);
+    filter[n++] = AIRY_SANDBOX_BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+                                        AIRY_SANDBOX_AUDIT_ARCH, 1, 0);
+    filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+
+    for (size_t i = 0; i < count; i++) {
+        uint32_t ret = rules[i].allow
+                           ? (uint32_t)SECCOMP_RET_ALLOW
+                           : (uint32_t)(SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA));
+        filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_LD | BPF_W | BPF_ABS, off_nr);
+        filter[n++] = AIRY_SANDBOX_BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+                                            (uint32_t)rules[i].syscall_nr, 0, 1);
+        filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, ret);
+    }
+
+    filter[n++] = AIRY_SANDBOX_BPF_STMT(
+        BPF_RET | BPF_K,
+        default_allow ? (uint32_t)SECCOMP_RET_ALLOW
+                      : (uint32_t)(SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)));
+
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        free(filter);
+        return -1;
+    }
+
+    struct sock_fprog prog;
+    prog.len = (unsigned short)n;
+    prog.filter = filter;
+    int rc = prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
+    free(filter);
+    return rc;
+#else
+    (void)rules;
+    (void)count;
+    (void)default_allow;
+    return -1; /* 未知架构：无法生成审计架构校验，显式失败 */
+#endif
+}
+
+#else /* !AIRY_HAVE_SECCOMP */
+
+int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+                                int default_allow)
+{
+    (void)rules;
+    (void)count;
+    (void)default_allow;
+    return -1; /* 无 seccomp 头文件：调用方显式感知不可用 */
+}
+
+#endif /* AIRY_HAVE_SECCOMP */
+
 #else /* !__linux__ */
 
 void airy_native_sandbox_init(airy_native_sandbox_t *sb)
@@ -373,6 +448,15 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
 {
     (void)sb;
     return 0; /* macOS/Windows：进程隔离由平台原生机制承担 */
+}
+
+int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+                                int default_allow)
+{
+    (void)rules;
+    (void)count;
+    (void)default_allow;
+    return -1; /* 非 Linux 无 seccomp BPF：调用方显式感知不可用 */
 }
 
 #endif /* __linux__ */

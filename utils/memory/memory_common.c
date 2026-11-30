@@ -70,7 +70,11 @@ void *memory_safe_realloc(void *ptr, size_t size)
     if (new_ptr) {
         if (old_size > 0) {
             g_memory_stats.total_freed += old_size;
-            g_memory_stats.current_allocated -= old_size;
+            if (g_memory_stats.current_allocated >= old_size) {
+                g_memory_stats.current_allocated -= old_size;
+            } else {
+                g_memory_stats.current_allocated = 0;
+            }
         }
         g_memory_stats.total_allocated += size;
         g_memory_stats.current_allocated += size;
@@ -94,7 +98,11 @@ void memory_safe_free(void *ptr)
     AIRY_FREE(ptr);
 
     g_memory_stats.total_freed += size;
-    g_memory_stats.current_allocated -= size;
+    if (g_memory_stats.current_allocated >= size) {
+        g_memory_stats.current_allocated -= size;
+    } else {
+        g_memory_stats.current_allocated = 0;
+    }
     g_memory_stats.free_count++;
 }
 

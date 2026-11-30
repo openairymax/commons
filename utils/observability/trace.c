@@ -91,6 +91,7 @@ static struct {
     airy_trace_span_t *tail;
     trace_mutex_t mutex;
     int initialized;
+    int span_count;
 } g_trace_state;
 
 static int init_trace_system(void)
@@ -107,6 +108,7 @@ static int init_trace_system(void)
     atomic_init(&g_trace_state.trace_counter, 0);
     g_trace_state.head = NULL;
     g_trace_state.tail = NULL;
+    g_trace_state.span_count = 0;
     g_trace_state.initialized = 1;
     return 0;
 }
@@ -197,6 +199,14 @@ airy_trace_span_t *airy_trace_begin(const char *name, const char *parent_id)
 
     trace_mutex_lock(&g_trace_state.mutex);
 
+    /* 热路径埋点必须可长期运行：超过上限时丢弃新 span，避免无界增长。 */
+    if (g_trace_state.span_count >= MAX_SPANS) {
+        trace_mutex_unlock(&g_trace_state.mutex);
+        trace_mutex_destroy(&span->mutex);
+        AIRY_FREE(span);
+        return NULL;
+    }
+
     span->next = NULL;
     if (g_trace_state.tail) {
         g_trace_state.tail->next = span;
@@ -205,6 +215,7 @@ airy_trace_span_t *airy_trace_begin(const char *name, const char *parent_id)
         g_trace_state.head = span;
         g_trace_state.tail = span;
     }
+    g_trace_state.span_count++;
 
     trace_mutex_unlock(&g_trace_state.mutex);
 
@@ -409,6 +420,7 @@ void airy_trace_cleanup(void)
 
     g_trace_state.head = NULL;
     g_trace_state.tail = NULL;
+    g_trace_state.span_count = 0;
 
     trace_mutex_unlock(&g_trace_state.mutex);
 }
