@@ -12,9 +12,27 @@
 /* Unified base library compatibility layer */
 #include "airy_memory.h"
 #include "logger.h"
+#include "platform_paths.h"
 #include "string_compat.h"
 
 #include <string.h>
+
+#if defined(_WIN32)
+#include <direct.h>
+#include <io.h>
+#include <process.h>
+#define TEST_MKDIR(p) _mkdir(p)
+#define TEST_SETENV(k, v) _putenv_s((k), (v))
+#define TEST_GETPID() _getpid()
+#define TEST_RM_ENV(k) _putenv_s((k), "")
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define TEST_MKDIR(p) mkdir((p), 0700)
+#define TEST_SETENV(k, v) setenv((k), (v), 1)
+#define TEST_GETPID() getpid()
+#define TEST_RM_ENV(k) unsetenv(k)
+#endif
 
 #define TEST_ASSERT(condition, message)              \
     do {                                             \
@@ -38,6 +56,40 @@
 
 static int passed_tests = 0;
 static int failed_tests = 0;
+
+/* 0.1.21 P0-1：AIRY_LOG_DIR 必须在 C 侧日志实现真正生效。旧实现里
+ * platform_paths 只把解析值 setenv 回写，log_init 从不读该变量，直接
+ * 启动（无 supervisor 重定向）的进程落盘位置与启动器/监督者读取根分裂。
+ * 本用例在任何日志写入之前设定目录，断言主日志文件确实落在该目录下。
+ * 路径解析是进程级一次性缓存，靠独立测试可执行文件隔离，故须排首位。 */
+static int test_log_dir_env_honored(void)
+{
+    char dir[512];
+    const char *tmp = getenv("TMPDIR");
+#if defined(_WIN32)
+    if (!tmp || !tmp[0])
+        tmp = getenv("TEMP");
+#endif
+    if (!tmp || !tmp[0])
+        tmp = "/tmp";
+    snprintf(dir, sizeof(dir), "%s/airy_logdir_%ld", tmp, (long)TEST_GETPID());
+    TEST_MKDIR(dir);
+    TEST_SETENV("AIRY_LOG_DIR", dir);
+
+    AIRY_LOG_INFO("log dir contract probe");
+
+    const char *exe = airy_exe_name();
+    TEST_ASSERT(exe && exe[0], "executable name should resolve");
+
+    char expect[1024];
+    snprintf(expect, sizeof(expect), "%s/%s.log", dir, exe);
+    FILE *f = fopen(expect, "r");
+    TEST_ASSERT(f != NULL, "main log file must be created under AIRY_LOG_DIR");
+    fclose(f);
+
+    printf("  AIRY_LOG_DIR honored: %s\n", expect);
+    return 0;
+}
 
 static int test_log_levels(void)
 {
@@ -70,6 +122,7 @@ int main(void)
     printf("  agentrt/commons/logger 单元测试\n");
     printf("===========================================\n\n");
 
+    TEST_RUN(test_log_dir_env_honored);
     TEST_RUN(test_log_levels);
     TEST_RUN(test_trace_id);
 
