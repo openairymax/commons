@@ -369,7 +369,7 @@ int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
 
     size_t need = 3 * count + 4;
     struct sock_filter *filter =
-        (struct sock_filter *)calloc(need, sizeof(struct sock_filter));
+        (struct sock_filter *)AIRY_CALLOC(need, sizeof(struct sock_filter));
     if (!filter)
         return -1;
 
@@ -398,7 +398,7 @@ int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
                       : (uint32_t)(SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)));
 
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
-        free(filter);
+        AIRY_FREE(filter);
         return -1;
     }
 
@@ -406,7 +406,7 @@ int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
     prog.len = (unsigned short)n;
     prog.filter = filter;
     int rc = prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
-    free(filter);
+    AIRY_FREE(filter);
     return rc;
 #else
     (void)rules;
