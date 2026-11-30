@@ -97,6 +97,7 @@ int main(void)
     test_sd_lb_strategy_to_string();
     test_sd_multiple_services_stress();
     test_sd_null_parameter_safety();
+    test_sd_backend_runtime_default();
 
     printf("\n=== Results: %d/%d tests passed ===\n\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

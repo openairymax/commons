@@ -34,8 +34,16 @@ static void sd_safe_filename(const char *name, char *out, size_t out_sz)
     out[i] = '\0';
 }
 
+/* O-74：注册表目录优先落在运行时域（AIRY_RUNTIME_DIR/sd）。同一运行时
+ * 的守护进程共享一份注册表，不同运行时实例互不串味；无运行时域时回落
+ * 到 $AIRY_HOME/state/sd 保持既有单机语义。 */
 static void sd_file_dir(char *buf, size_t size)
 {
+    const char *rt = getenv("AIRY_RUNTIME_DIR");
+    if (rt && rt[0]) {
+        snprintf(buf, size, "%s/sd", rt);
+        return;
+    }
     const char *home = airy_home_dir();
     if (!home)
         snprintf(buf, size, "state/sd");

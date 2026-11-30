@@ -213,6 +213,15 @@ const sd_backend_t *sd_backend_select(void)
     const char *env = getenv("AIRY_SD_BACKEND");
     if (env && (strcmp(env, "file") == 0 || strcmp(env, "filesystem") == 0))
         return &sd_backend_file;
+    if (env && strcmp(env, "shm") == 0)
+        return &sd_backend_shm;
+    /* O-74：shm 后端是进程内注册表（init/refresh/commit 无共享内存），
+     * 守护进程用它只会看到自己。真实运行时（启动器已设定
+     * AIRY_RUNTIME_DIR）默认走文件后端，才能跨进程互相发现；无运行时
+     * （单元测试、嵌入式单进程）保留进程内 shm，避免共享状态串味。 */
+    const char *rt = getenv("AIRY_RUNTIME_DIR");
+    if (rt && rt[0])
+        return &sd_backend_file;
 #endif
     return &sd_backend_shm;
 }

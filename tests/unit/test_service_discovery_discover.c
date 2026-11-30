@@ -8,6 +8,8 @@
 
 #include "test_service_discovery_internal.h"
 #include "service_discovery.h"
+/* O-74：直接观察 sd_create 选中的后端，验证默认选择而非仅测文件后端本身。 */
+#include "service_discovery_internal.h"
 #include "safe_string_utils.h"
 #include "airy_memory.h"
 
@@ -15,6 +17,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 /* ==================== 13. sd_discover - discover registered instances ==================== */
 void test_sd_discover_normal(void)
@@ -227,4 +232,34 @@ void test_sd_discover_only_healthy(void)
 
     sd_destroy(sd);
     PASS();
+}
+
+/* ==================== 39. O-74 默认后端选择 ==================== */
+void test_sd_backend_runtime_default(void)
+{
+    TEST("sd backend - runtime dir selects file backend");
+#if defined(_WIN32) || !defined(AIRY_HAS_CJSON)
+    PASS();
+#else
+    char tmpl[] = "/tmp/airy_sd_rt_XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    ASSERT(dir != NULL, "mkdtemp");
+    setenv("AIRY_RUNTIME_DIR", dir, 1);
+    unsetenv("AIRY_SD_BACKEND");
+    service_discovery_t sd = sd_create(NULL);
+    ASSERT(sd != NULL, "create with runtime dir");
+    const sd_backend_t *b = ((const sd_internal_t *)sd)->backend;
+    ASSERT(b != NULL && strcmp(b->name, "file") == 0,
+           "runtime dir must select cross-process file backend");
+    sd_destroy(sd);
+    unsetenv("AIRY_RUNTIME_DIR");
+    service_discovery_t sd2 = sd_create(NULL);
+    ASSERT(sd2 != NULL, "create without runtime dir");
+    const sd_backend_t *b2 = ((const sd_internal_t *)sd2)->backend;
+    ASSERT(b2 != NULL && strcmp(b2->name, "shm") == 0,
+           "no runtime dir keeps process-local shm");
+    sd_destroy(sd2);
+    rmdir(dir);
+    PASS();
+#endif
 }
