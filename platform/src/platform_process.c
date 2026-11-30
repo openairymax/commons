@@ -448,6 +448,11 @@ static void exec_fail_diag(void)
 static void spawn_child(const char *executable, char *const argv[], const airy_process_opt_t *opt,
                         int in_pipe[2], int out_pipe[2], int err_pipe[2])
 {
+    /* O-110：子进程自建进程组，超时/取消时父进程可对整组发信号，
+     * 避免工具派生的孙进程在父进程退出后成为孤儿并继续占用资源。
+     * 失败不致命（可能已被 setpgid 或处于受限环境），继续 exec。 */
+    (void)setpgid(0, 0);
+
     if (opt && opt->working_dir && chdir(opt->working_dir) != 0)
         _exit(126);
 
