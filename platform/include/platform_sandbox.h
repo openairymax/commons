@@ -90,7 +90,7 @@ typedef struct airy_seccomp_rule {
  * @return 0 = 已安装；非 0 = 失败（含平台不支持、规则未知、无 CAP）
  * @note Thread-safe: 否（仅进程单线程上下文调用）
  */
-int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
                                 int default_allow);
 
 

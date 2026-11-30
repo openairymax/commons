@@ -357,7 +357,7 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
 
 #if defined(AIRY_HAVE_SECCOMP)
 
-int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
                                 int default_allow)
 {
 #if AIRY_SANDBOX_AUDIT_ARCH
@@ -418,7 +418,7 @@ int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
 
 #else /* !AIRY_HAVE_SECCOMP */
 
-int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
                                 int default_allow)
 {
     (void)rules;
@@ -450,7 +450,7 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
     return 0; /* macOS/Windows：进程隔离由平台原生机制承担 */
 }
 
-int airy_native_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
                                 int default_allow)
 {
     (void)rules;
