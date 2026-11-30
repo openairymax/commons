@@ -24,7 +24,12 @@ static inline size_t airy_mem_block_size(const void *ptr)
     return 0;
 }
 #elif defined(__APPLE__)
-#include <malloc/malloc.h>
+/*
+ * 不包含 <malloc/malloc.h>：严格模式 poison malloc/free 后，Apple SDK 的
+ * 该头在声明 malloc_zone_* 等接口时会命中被 poison 的标识符，编译失败
+ * （macOS CI 实证）。malloc_size 是 libmalloc 的稳定 ABI，按原型声明即可。
+ */
+extern size_t malloc_size(const void *ptr);
 static inline size_t airy_mem_block_size(const void *ptr)
 {
     return ptr ? (size_t)malloc_size(ptr) : 0;
