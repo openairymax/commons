@@ -70,6 +70,16 @@ static int test_sandbox_noop(void)
     return 0;
 }
 
+/* 规则数超上限（>1000，受 BPF 指令数约束）必须在安装前拒绝，
+ * 避免装到一半的过滤器；无 seccomp 头文件与非 Linux 平台同样显式
+ * 返回非 0，调用方可感知不可用。 */
+static int test_seccomp_guard(void)
+{
+    TEST_ASSERT(airy_seccomp_install(NULL, 1001, 1) != 0,
+                "oversized rule set must be rejected");
+    return 0;
+}
+
 static int test_sandbox_null(void)
 {
     TEST_ASSERT(airy_native_sandbox_apply(NULL) == 0, "NULL sandbox must be a no-op");
@@ -243,6 +253,7 @@ int main(void)
 
     TEST_RUN(test_sandbox_init);
     TEST_RUN(test_sandbox_noop);
+    TEST_RUN(test_seccomp_guard);
     TEST_RUN(test_sandbox_null);
     TEST_RUN(test_sandbox_enabled_exec);
     TEST_RUN(test_sandbox_write_restriction);
