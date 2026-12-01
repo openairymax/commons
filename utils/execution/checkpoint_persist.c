@@ -421,20 +421,12 @@ static int cp_load_u64(const char *buf, const char *key, uint64_t *out)
     return 0;
 }
 
-/* 解析 `"key": "<escaped>"`（反转义写入 out，超长截断）；null 字面量按空串
- * 处理。成功返回 0，键缺失/格式错返回 -1。 */
-static int cp_load_str(const char *buf, const char *key, char *out, size_t out_sz)
+/* 反转义扫描公共体：从已越过开引号的 p 扫描到闭引号，逐字符反转义写入 out
+ * （至多写 cap 字节，cap 语义由调用方定以覆盖截断/不截断两种用法，不补 NUL）。
+ * 写入字节数记 *out_len，*end 置闭引号位置；遇串尾 NUL 未闭引号返回 -1。 */
+static int cp_scan_escaped(const char *p, char *out, size_t cap, size_t *out_len,
+                           const char **end)
 {
-    const char *p = cp_value_start(buf, key);
-    if (!p)
-        return -1;
-    if (*p == 'n' && strncmp(p, "null", 4) == 0) {
-        out[0] = '\0';
-        return 0;
-    }
-    if (*p != '"')
-        return -1;
-    p++;
     size_t o = 0;
     while (*p && *p != '"') {
         char c = *p;
@@ -449,11 +441,33 @@ static int cp_load_str(const char *buf, const char *key, char *out, size_t out_s
             default: c = *p; break;
             }
         }
-        if (o + 1 < out_sz)
+        if (o < cap)
             out[o++] = c;
         p++;
     }
     if (*p != '"')
+        return -1;
+    *end = p;
+    *out_len = o;
+    return 0;
+}
+
+/* 解析 `"key": "<escaped>"`（反转义写入 out，超长截断）；null 字面量按空串
+ * 处理。成功返回 0，键缺失/格式错返回 -1。 */
+static int cp_load_str(const char *buf, const char *key, char *out, size_t out_sz)
+{
+    const char *p = cp_value_start(buf, key);
+    if (!p)
+        return -1;
+    if (*p == 'n' && strncmp(p, "null", 4) == 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    if (*p != '"')
+        return -1;
+    size_t o = 0;
+    const char *end = NULL;
+    if (cp_scan_escaped(p + 1, out, out_sz ? out_sz - 1 : 0, &o, &end) != 0)
         return -1;
     out[o] = '\0';
     return 0;
@@ -474,25 +488,10 @@ static int cp_load_state_json(const char *buf, size_t buf_len, char **out)
     char *sj = (char *)AIRY_MALLOC(buf_len + 1);
     if (!sj)
         return -1;
-    p++;
+    /* 反转义长度必不超文件长度，cap 取 SIZE_MAX 等价于不截断。 */
     size_t o = 0;
-    while (*p && *p != '"') {
-        char c = *p;
-        if (c == '\\' && p[1]) {
-            p++;
-            switch (*p) {
-            case '"': c = '"'; break;
-            case '\\': c = '\\'; break;
-            case 'n': c = '\n'; break;
-            case 'r': c = '\r'; break;
-            case 't': c = '\t'; break;
-            default: c = *p; break;
-            }
-        }
-        sj[o++] = c;
-        p++;
-    }
-    if (*p != '"') {
+    const char *end = NULL;
+    if (cp_scan_escaped(p + 1, sj, (size_t)-1, &o, &end) != 0) {
         AIRY_FREE(sj);
         return -1;
     }

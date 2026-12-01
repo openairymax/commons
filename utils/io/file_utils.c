@@ -127,13 +127,36 @@ int airy_io_write_file(const char *path, const void *data, size_t len)
     return 0;
 }
 
+/* 平台写原语适配器：POSIX 走 write()，Windows 走 CRT _write()（此处 fd 为
+ * _open_osfhandle 包装出的 CRT 描述符）。 */
 #ifndef _WIN32
-ssize_t airy_io_write_all(int fd, const void *buf, size_t len)
+static long io_write_once_posix(int fd, const void *buf, unsigned n)
+{
+    return (long)write(fd, buf, (size_t)n);
+}
+#else
+static long io_write_once_win(int fd, const void *buf, unsigned n)
+{
+    return (long)_write(fd, buf, n);
+}
+#endif
+
+/* 写循环公共骨架：EINTR 重试、零写判错、满额返回已写字节数。两平台系统
+ * 调用形态经 io_write_once 适配器注入，Windows 在此处做 32 位分块截断。 */
+typedef long (*airy_io_write_once_fn)(int fd, const void *buf, unsigned n);
+
+static ssize_t io_write_all_via(airy_io_write_once_fn once, int fd, const void *buf,
+                                size_t len)
 {
     const char *p = (const char *)buf;
     size_t off = 0;
     while (off < len) {
-        ssize_t n = write(fd, p + off, len - off);
+        size_t chunk = len - off;
+#ifdef _WIN32
+        if (chunk > 0x7fffffffU)
+            chunk = 0x7fffffffU;
+#endif
+        long n = once(fd, p + off, (unsigned)chunk);
         if (n < 0) {
             if (errno == EINTR)
                 continue;
@@ -145,28 +168,16 @@ ssize_t airy_io_write_all(int fd, const void *buf, size_t len)
     }
     return (ssize_t)off;
 }
-#else
-/* Windows: fds here are CRT descriptors (pipe ends wrapped with
- * _open_osfhandle), so the portable write is _write. */
+
+#ifndef _WIN32
 ssize_t airy_io_write_all(int fd, const void *buf, size_t len)
 {
-    const char *p = (const char *)buf;
-    size_t off = 0;
-    while (off < len) {
-        size_t chunk = len - off;
-        if (chunk > 0x7fffffffU)
-            chunk = 0x7fffffffU;
-        int n = _write(fd, p + off, (unsigned)chunk);
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        if (n == 0)
-            return -1;
-        off += (size_t)n;
-    }
-    return (ssize_t)off;
+    return io_write_all_via(io_write_once_posix, fd, buf, len);
+}
+#else
+ssize_t airy_io_write_all(int fd, const void *buf, size_t len)
+{
+    return io_write_all_via(io_write_once_win, fd, buf, len);
 }
 #endif
 
