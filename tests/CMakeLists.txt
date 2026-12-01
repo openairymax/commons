@@ -70,6 +70,12 @@ set(UNIT_TEST_SOURCES
     # ErrorModel v1 错误分类 SSoT（0.1.19 §3.7.2 N1：五类 golden +
     # class/JSON 信封往返；直断 cJSON，需自链 cjson）
     unit/test_err_class.c
+    # A-IPC 类型化载荷编解码（g48 R6：JSON-RPC 直通/文本加帧往返、
+    # 非帧归类、帧损坏拒解、is_framed 判别与 name 映射）
+    unit/test_ipc_payload.c
+    # 任务检查点读回（g48 R6：save→load 往返一致、损坏/篡改拒载、
+    # 多版本目录取最大序号）
+    unit/test_checkpoint.c
 )
 
 # 旧 IPC 通道族测试随实现于 0.1.20 退役（实现零生产消费者，见 commons/CMakeLists.txt）。
@@ -102,6 +108,13 @@ foreach(test_source ${UNIT_TEST_SOURCES})
         if(AIRY_HAS_CJSON)
             target_link_libraries(${test_name} PRIVATE cjson)
         endif()
+    endif()
+
+    # test_checkpoint 直测 execution 域头（checkpoint.h，读回侧 O-49），
+    # 该目录属内部头不外扬，公共 include 列表未含，故单独补路径。
+    if(test_source STREQUAL "unit/test_checkpoint.c")
+        target_include_directories(${test_name} PRIVATE
+            ${COMMONS_ROOT}/utils/execution)
     endif()
 
     target_include_directories(${test_name} PRIVATE
