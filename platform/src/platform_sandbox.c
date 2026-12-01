@@ -46,6 +46,39 @@
 #endif
 #endif /* __has_include */
 
+/* O-111：Landlock UAPI 自备。focal/buster 的 linux-libc-dev 早于 5.13，
+ * 无 <linux/landlock.h>；此前的 __has_include 门控会让整个 Landlock 层
+ * 静默退化成 return -1 桩（与 seccomp 同类事故）。UAPI 自 5.13 起稳定，
+ * 头文件缺失时以等价常量/结构自备，实现始终参与编译；是否真正生效由
+ * 运行期 ABI 探测决定（<5.13 内核 fail-closed）。 */
+#ifndef AIRY_HAVE_LANDLOCK
+#define AIRY_HAVE_LANDLOCK 1
+#define LANDLOCK_CREATE_RULESET_VERSION 1
+#define LANDLOCK_RULE_PATH_BENEATH 1
+#define LANDLOCK_ACCESS_FS_EXECUTE (1ULL << 0)
+#define LANDLOCK_ACCESS_FS_WRITE_FILE (1ULL << 1)
+#define LANDLOCK_ACCESS_FS_READ_FILE (1ULL << 2)
+#define LANDLOCK_ACCESS_FS_READ_DIR (1ULL << 3)
+#define LANDLOCK_ACCESS_FS_REMOVE_DIR (1ULL << 4)
+#define LANDLOCK_ACCESS_FS_REMOVE_FILE (1ULL << 5)
+#define LANDLOCK_ACCESS_FS_MAKE_CHAR (1ULL << 6)
+#define LANDLOCK_ACCESS_FS_MAKE_DIR (1ULL << 7)
+#define LANDLOCK_ACCESS_FS_MAKE_REG (1ULL << 8)
+#define LANDLOCK_ACCESS_FS_MAKE_SOCK (1ULL << 9)
+#define LANDLOCK_ACCESS_FS_MAKE_FIFO (1ULL << 10)
+#define LANDLOCK_ACCESS_FS_MAKE_BLOCK (1ULL << 11)
+#define LANDLOCK_ACCESS_FS_MAKE_SYM (1ULL << 12)
+#define LANDLOCK_ACCESS_FS_REFER (1ULL << 13)
+#define LANDLOCK_ACCESS_FS_TRUNCATE (1ULL << 14)
+struct landlock_ruleset_attr {
+    uint64_t handled_access_fs;
+};
+struct landlock_path_beneath_attr {
+    uint64_t allowed_access;
+    int32_t parent_fd;
+} __attribute__((packed));
+#endif /* !AIRY_HAVE_LANDLOCK */
+
 /* seccomp BPF 是 Linux 构建的硬依赖：linux-libc-dev 与 libc6-dev 必然
  * 提供 linux/filter.h、linux/seccomp.h、linux/audit.h 与 sys/prctl.h。
  * 此处不做 `__has_include` 门控：发布构建跑在 focal GCC 9.4 上，该
@@ -99,11 +132,7 @@ void airy_native_sandbox_init(airy_native_sandbox_t *sb)
     sb->global_read = 1; /* 默认 "/" 只读基线（历史行为兼容） */
 }
 
-/* ============================================================================
- * Landlock: 默认 "/" 只读 + ro_paths 只读 + rw_paths 读写
- * ============================================================================ */
-
-#if defined(AIRY_HAVE_LANDLOCK)
+/* Landlock: 默认 "/" 只读 + ro_paths 只读 + rw_paths 读写 */
 
 /* Landlock ABI: 1=5.13, 2=5.19 (REFER), 3=6.2 (TRUNCATE). */
 static int landlock_abi(void)
@@ -212,18 +241,6 @@ static int landlock_apply(const airy_native_sandbox_t *sb)
     close(ruleset_fd);
     return rc;
 }
-
-#else /* !AIRY_HAVE_LANDLOCK */
-
-static int landlock_apply(const airy_native_sandbox_t *sb)
-{
-    /* 无 linux/landlock.h：Landlock 层不可用。enabled 由调用方保证为真，
-     * 这里仅返回失败以便调用方感知（不静默降级）。 */
-    (void)sb;
-    return -1;
-}
-
-#endif /* AIRY_HAVE_LANDLOCK */
 
 /* ============================================================================
  * seccomp BPF: deny-list 特权/危险 syscall + 可选网络族
