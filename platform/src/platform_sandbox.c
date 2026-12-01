@@ -44,14 +44,20 @@
 #include <linux/landlock.h>
 #define AIRY_HAVE_LANDLOCK 1
 #endif
-#if __has_include(<linux/filter.h>) && __has_include(<linux/seccomp.h>) && \
-    __has_include(<linux/audit.h>) && __has_include(<sys/prctl.h>)
+#endif /* __has_include */
+
+/* seccomp BPF 是 Linux 构建的硬依赖：linux-libc-dev 与 libc6-dev 必然
+ * 提供 linux/filter.h、linux/seccomp.h、linux/audit.h 与 sys/prctl.h。
+ * 此处不做 `__has_include` 门控：发布构建跑在 focal GCC 9.4 上，该
+ * 工具链实测对 `__has_include(<linux/audit.h>)`、`<linux/seccomp.h>`、
+ * `<linux/filter.h>` 返回假（头文件实际存在且可直接 #include），门控
+ * 把整块 seccomp 静默编成 return -1 桩，安全穹顶随即 fail-closed 拒绝
+ * 启动（0.1.21 e2e 事故）。头文件缺失应表现为构建错误，不允许静默
+ * 降级。 */
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #define AIRY_HAVE_SECCOMP 1
-#endif
-#endif /* __has_include */
 
 #ifndef PR_SET_NO_NEW_PRIVS
 #define PR_SET_NO_NEW_PRIVS 38
@@ -70,8 +76,15 @@
 
 #if defined(__x86_64__)
 #define AIRY_SANDBOX_AUDIT_ARCH AUDIT_ARCH_X86_64
+#elif defined(__i386__)
+/* 32 位 x86 发布腿（debian-i386）：seccomp_data.arch 为 AUDIT_ARCH_I386；
+ * 缺此映射时 ARCH 判为 0，安装必然失败，穹顶 fail-closed 拒启。 */
+#define AIRY_SANDBOX_AUDIT_ARCH AUDIT_ARCH_I386
 #elif defined(__aarch64__)
 #define AIRY_SANDBOX_AUDIT_ARCH AUDIT_ARCH_AARCH64
+#elif defined(__arm__)
+/* armhf 发布腿：32 位 ARM 的 audit 架构号。 */
+#define AIRY_SANDBOX_AUDIT_ARCH AUDIT_ARCH_ARM
 #elif defined(__riscv) && (__riscv_xlen == 64)
 #define AIRY_SANDBOX_AUDIT_ARCH AUDIT_ARCH_RISCV64
 #else
