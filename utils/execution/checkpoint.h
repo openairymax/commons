@@ -62,6 +62,17 @@ AIRY_API airy_err_t airy_checkpoint_create(const char *task_id, const char *sess
 
 AIRY_API airy_err_t airy_checkpoint_save(airy_task_checkpoint_t *checkpoint);
 
+/* 读回侧（O-49）：加载指定任务指定序号的检查点文件并反序列化。
+ * 成功时 *out_checkpoint 由调用者 airy_checkpoint_destroy 释放；
+ * 文件不存在返回 AIRY_ENOENT，内容损坏/校验和不一致返回 AIRY_ERR_CHECKSUM。 */
+AIRY_API airy_err_t airy_checkpoint_load(const char *task_id, uint64_t sequence_num,
+                                         airy_task_checkpoint_t **out_checkpoint);
+
+/* 读回侧便捷件：加载指定任务最近（最大 seq）一份检查点；该任务无任何
+ * 检查点时返回 AIRY_ENOENT。 */
+AIRY_API airy_err_t airy_checkpoint_load_latest(const char *task_id,
+                                                airy_task_checkpoint_t **out_checkpoint);
+
 /* 列出所有存在检查点的 distinct task_id（SSoT：目录扫描+文件名解析）。
  * 成功时 *out_task_ids 为 AIRY_MALLOC 字符串数组（每项与数组均由调用者释放），
  * *out_count 为数量；无匹配时返回 AIRY_SUCCESS 且 *out_task_ids=NULL、*out_count=0。 */
