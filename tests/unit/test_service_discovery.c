@@ -57,6 +57,15 @@ int main(void)
 {
     printf("\n=== Service Discovery Module Unit Tests ===\n\n");
 
+    /* O-74：默认后端已是跨进程文件后端，注册表会持久化到磁盘。本套
+     * 用例验证的是同一实例内的注册/发现/LB 语义，若共用默认目录会互相
+     * 串味（前一个用例写入的服务被后一个用例 refresh 读回）。因此这里
+     * 显式选用进程内后端；后端选择与文件持久化由
+     * test_sd_backend_runtime_default 单独验证。 */
+#if !defined(_WIN32)
+    setenv("AIRY_SD_BACKEND", "shm", 1);
+#endif
+
     test_sd_create_default_config();
     test_sd_create_null_config();
     test_sd_create_with_config();

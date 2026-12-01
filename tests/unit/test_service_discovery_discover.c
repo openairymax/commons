@@ -251,14 +251,37 @@ void test_sd_backend_runtime_default(void)
     const sd_backend_t *b = ((const sd_internal_t *)sd)->backend;
     ASSERT(b != NULL && strcmp(b->name, "file") == 0,
            "runtime dir must select cross-process file backend");
+    sd_instance_t inst = make_instance("fx-001", "tcp://127.0.0.1:18080");
+    ASSERT(sd_register(sd, "fx-svc", "fx", &inst, "", "") == 0, "register on file backend");
+    char path[600];
+    snprintf(path, sizeof(path), "%s/sd/fx-svc.json", dir);
+    FILE *fp = fopen(path, "r");
+    ASSERT(fp != NULL, "file backend must persist registry to $AIRY_RUNTIME_DIR/sd");
+    char body[512];
+    size_t n = fp ? fread(body, 1, sizeof(body) - 1, fp) : 0;
+    if (fp)
+        fclose(fp);
+    body[n] = '\0';
+    ASSERT(strstr(body, "fx-svc") != NULL, "persisted registry must contain service name");
     sd_destroy(sd);
+
+    /* O-74：无运行时域也不再回落到进程内 shm——sd_backend_select 仍返回
+     * 文件后端（其目录回落 $AIRY_HOME/state/sd，同机跨进程可见）。 */
     unsetenv("AIRY_RUNTIME_DIR");
-    service_discovery_t sd2 = sd_create(NULL);
-    ASSERT(sd2 != NULL, "create without runtime dir");
-    const sd_backend_t *b2 = ((const sd_internal_t *)sd2)->backend;
-    ASSERT(b2 != NULL && strcmp(b2->name, "shm") == 0,
-           "no runtime dir keeps process-local shm");
-    sd_destroy(sd2);
+    const sd_backend_t *b2 = sd_backend_select();
+    ASSERT(b2 != NULL && strcmp(b2->name, "file") == 0,
+           "no runtime dir still selects cross-process file backend");
+
+    /* shm 仅在显式选择时启用（单进程嵌入/测试）。 */
+    setenv("AIRY_SD_BACKEND", "shm", 1);
+    const sd_backend_t *b3 = sd_backend_select();
+    ASSERT(b3 != NULL && strcmp(b3->name, "shm") == 0,
+           "explicit AIRY_SD_BACKEND=shm must select process-local backend");
+
+    remove(path);
+    char sd_dir[600];
+    snprintf(sd_dir, sizeof(sd_dir), "%s/sd", dir);
+    rmdir(sd_dir);
     rmdir(dir);
     PASS();
 #endif
