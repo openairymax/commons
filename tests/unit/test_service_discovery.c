@@ -61,8 +61,13 @@ int main(void)
      * 用例验证的是同一实例内的注册/发现/LB 语义，若共用默认目录会互相
      * 串味（前一个用例写入的服务被后一个用例 refresh 读回）。因此这里
      * 显式选用进程内后端；后端选择与文件持久化由
-     * test_sd_backend_runtime_default 单独验证。 */
-#if !defined(_WIN32)
+     * test_sd_backend_runtime_default 单独验证。
+     * Windows 无 setenv，此前用条件编译跳过隔离，导致默认文件后端下
+     * 用例间经 $AIRY_HOME/state/sd 串味（sd_service_count 会 refresh 读回
+     * 前一用例写入的条目）。此处用 _putenv_s 保持两平台同一隔离语义。 */
+#if defined(_WIN32)
+    _putenv_s("AIRY_SD_BACKEND", "shm");
+#else
     setenv("AIRY_SD_BACKEND", "shm", 1);
 #endif
 
