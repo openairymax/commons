@@ -204,7 +204,7 @@ static bool latest_visitor(const char *task_id, uint64_t seq, void *ctx)
     latest_sink_t *s = (latest_sink_t *)ctx;
     if (strcmp(task_id, s->want_task) != 0)
         return true;
-    if (!s->found || seq > s.seq) {
+    if (!s->found || seq > s->seq) {
         s->seq = seq;
         s->found = true;
     }
