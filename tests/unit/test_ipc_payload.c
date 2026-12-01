@@ -42,11 +42,11 @@ static int failed_tests = 0;
                         b_[1] == AIRY_IPC_PT_MAGIC1,                         \
                     "帧头 magic 应为 'A''P'");                               \
         TEST_ASSERT(b_[2] == AIRY_IPC_PT_VERSION, "帧版本应为 1");           \
-        TEST_ASSERT(b_[3] == 0, "保留字节应为 0");                           \
-        TEST_ASSERT(b_[4] == ((unsigned)(type) & 0xFFu) &&                   \
-                        b_[5] == ((unsigned)(type) >> 8),                    \
+        TEST_ASSERT(b_[3] == ((unsigned)(type) & 0xFFu) &&                   \
+                        b_[4] == ((unsigned)(type) >> 8),                    \
                     "type 应为小端 u16");                                    \
-        TEST_ASSERT(b_[6] == (pl_ & 0xFFu) && b_[7] == 0 && b_[8] == 0,      \
+        TEST_ASSERT(b_[5] == (pl_ & 0xFFu) && b_[6] == 0 &&                  \
+                        b_[7] == 0 && b_[8] == 0,                            \
                     "负载长应为小端 u32");                                   \
         TEST_ASSERT(memcmp(b_ + AIRY_IPC_PT_HEADER_SIZE, p_, pl_) == 0,      \
                     "帧内负载应与原文一致");                                 \

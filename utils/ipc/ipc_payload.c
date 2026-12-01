@@ -102,9 +102,8 @@ int airy_ipc_pt_encode(airy_ipc_payload_type_t type, const void *payload,
     wire[0] = AIRY_IPC_PT_MAGIC0;
     wire[1] = AIRY_IPC_PT_MAGIC1;
     wire[2] = (uint8_t)AIRY_IPC_PT_VERSION;
-    wire[3] = 0; /* reserved */
-    ipc_put_u16(wire + 4, (uint16_t)type);
-    ipc_put_u32(wire + 6, (uint32_t)len);
+    ipc_put_u16(wire + 3, (uint16_t)type);
+    ipc_put_u32(wire + 5, (uint32_t)len);
     if (len > 0u)
         AIRY_MEMCPY(wire + AIRY_IPC_PT_HEADER_SIZE, payload, len);
 
@@ -133,8 +132,8 @@ int airy_ipc_pt_decode(const void *buf, size_t len,
             return -1;
         if (p[2] != (uint8_t)AIRY_IPC_PT_VERSION)
             return -1;
-        type = (airy_ipc_payload_type_t)ipc_get_u16(p + 4);
-        payload_len = (size_t)ipc_get_u32(p + 6);
+        type = (airy_ipc_payload_type_t)ipc_get_u16(p + 3);
+        payload_len = (size_t)ipc_get_u32(p + 5);
         payload_off = AIRY_IPC_PT_HEADER_SIZE;
         if (payload_len > len - payload_off)
             return -1;

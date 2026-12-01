@@ -58,8 +58,6 @@ extern uint64_t g_auto_interval_ms;
 
 uint32_t calculate_checksum(const char *data, size_t len);
 
-const char *state_to_string(airy_checkpoint_state_t state);
-
 void init_fields(airy_task_checkpoint_t *cp, const char *task_id, const char *session_id,
                  uint64_t seq);
 

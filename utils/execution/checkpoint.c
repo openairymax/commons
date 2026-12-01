@@ -42,17 +42,6 @@ uint32_t calculate_checksum(const char *data, size_t len)
     return checksum;
 }
 
-const char *state_to_string(airy_checkpoint_state_t state)
-{
-    static const char *state_strings[] = {[CHECKPOINT_STATE_PENDING] = "pending",
-                                          [CHECKPOINT_STATE_COMPLETED] = "completed",
-                                          [CHECKPOINT_STATE_FAILED] = "failed",
-                                          [CHECKPOINT_STATE_INVALID] = "invalid"};
-    if (state >= 0 && state <= CHECKPOINT_STATE_INVALID)
-        return state_strings[state];
-    return "unknown";
-}
-
 static char **safe_str_array_dup(char **src, size_t count)
 {
 

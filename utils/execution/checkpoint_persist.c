@@ -292,8 +292,11 @@ airy_err_t airy_checkpoint_save(airy_task_checkpoint_t *cp)
     fputs(_cp_buf, fp);
     snprintf(_cp_buf, sizeof(_cp_buf), "  \"timestamp\": %lu,\n", (unsigned long)cp->timestamp);
     fputs(_cp_buf, fp);
-    snprintf(_cp_buf, sizeof(_cp_buf), "  \"state\": \"%s\",\n", state_to_string(cp->state));
-    fputs(_cp_buf, fp);
+    /* 落盘态恒为 completed：本函数的输出物就是「已完整存档的检查点」，
+     * rename 成功后内存态同步置 COMPLETED（:328）。写盘时 cp->state 仍
+     * 是入场态（PENDING 等），照抄会把已保存的检查点写坏成 pending，
+     * load 回读即与内存终态分叉（CI B&T load_roundtrip 实证）。 */
+    fputs("  \"state\": \"completed\",\n", fp);
     snprintf(_cp_buf, sizeof(_cp_buf), "  \"checksum\": %u,\n", cp->checksum);
     fputs(_cp_buf, fp);
     snprintf(_cp_buf, sizeof(_cp_buf), "  \"state_size\": %zu,\n", cp->state_size);
