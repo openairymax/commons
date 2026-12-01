@@ -269,51 +269,143 @@ static int seccomp_apply(const airy_native_sandbox_t *sb)
     filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
 
     /* 特权/危险 syscall deny-list（默认拒绝，返回 EPERM）。清单为
-     * 全项目统一口径（tool_d shell 沙箱旧清单并集，机制归位 SSoT）。 */
+     * 全项目统一口径（tool_d shell 沙箱旧清单并集，机制归位 SSoT）。
+     * 各架构 syscall 号不同：i386 无 __NR_kexec_file_load，也没有独立的
+     * __NR_accept（其 accept 走 __NR_socketcall），故逐条按宏存在性编入，
+     * 缺失即跳过——seccomp BPF 属按号匹配，跳过不改变其余条目语义。 */
+#ifdef __NR_ptrace
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_ptrace);
+#endif
+#ifdef __NR_bpf
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_bpf);
+#endif
+#ifdef __NR_perf_event_open
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_perf_event_open);
+#endif
+#ifdef __NR_init_module
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_init_module);
+#endif
+#ifdef __NR_finit_module
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_finit_module);
+#endif
+#ifdef __NR_delete_module
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_delete_module);
+#endif
+#ifdef __NR_kexec_load
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_kexec_load);
+#endif
+#ifdef __NR_kexec_file_load
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_kexec_file_load);
+#endif
+#ifdef __NR_process_vm_readv
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_process_vm_readv);
+#endif
+#ifdef __NR_process_vm_writev
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_process_vm_writev);
+#endif
+#ifdef __NR_reboot
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_reboot);
+#endif
+#ifdef __NR_swapon
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_swapon);
+#endif
+#ifdef __NR_swapoff
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_swapoff);
+#endif
+#ifdef __NR_setns
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_setns);
+#endif
+#ifdef __NR_unshare
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_unshare);
+#endif
+#ifdef __NR_mount
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_mount);
+#endif
+#ifdef __NR_umount2
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_umount2);
+#endif
+#ifdef __NR_pivot_root
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_pivot_root);
+#endif
+#ifdef __NR_acct
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_acct);
+#endif
+#ifdef __NR_sethostname
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_sethostname);
+#endif
+#ifdef __NR_setdomainname
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_setdomainname);
+#endif
+#ifdef __NR_open_by_handle_at
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_open_by_handle_at);
+#endif
+#ifdef __NR_name_to_handle_at
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_name_to_handle_at);
+#endif
+#ifdef __NR_keyctl
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_keyctl);
+#endif
+#ifdef __NR_add_key
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_add_key);
+#endif
+#ifdef __NR_request_key
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_request_key);
+#endif
 
     if (sb->deny_network) {
+#ifdef __NR_socket
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_socket);
+#endif
+#ifdef __NR_socketpair
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_socketpair);
+#endif
+#ifdef __NR_socketcall
+        /* i386 的 socket/connect/accept/bind/listen/send/recv 全族经此入口，
+         * 只按直调号拦截会漏掉整族，故一并拒绝。 */
+        AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_socketcall);
+#endif
+#ifdef __NR_connect
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_connect);
+#endif
+#ifdef __NR_accept
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_accept);
+#endif
+#ifdef __NR_accept4
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_accept4);
+#endif
+#ifdef __NR_bind
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_bind);
+#endif
+#ifdef __NR_listen
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_listen);
+#endif
+#ifdef __NR_sendto
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_sendto);
+#endif
+#ifdef __NR_recvfrom
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_recvfrom);
+#endif
+#ifdef __NR_sendmsg
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_sendmsg);
+#endif
+#ifdef __NR_recvmsg
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_recvmsg);
+#endif
+#ifdef __NR_sendmmsg
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_sendmmsg);
+#endif
+#ifdef __NR_recvmmsg
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_recvmmsg);
+#endif
+#ifdef __NR_setsockopt
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_setsockopt);
+#endif
+#ifdef __NR_getsockopt
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_getsockopt);
+#endif
+#ifdef __NR_shutdown
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_shutdown);
+#endif
     }
 
     filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
