@@ -85,7 +85,7 @@ int airy_ipc_pt_encode(airy_ipc_payload_type_t type, const void *payload,
         wire = (uint8_t *)AIRY_MALLOC(len);
         if (!wire)
             return -1;
-        memcpy(wire, payload, len);
+        AIRY_MEMCPY(wire, payload, len);
         *out = wire;
         *out_len = len;
         return 0;
@@ -106,7 +106,7 @@ int airy_ipc_pt_encode(airy_ipc_payload_type_t type, const void *payload,
     ipc_put_u16(wire + 4, (uint16_t)type);
     ipc_put_u32(wire + 6, (uint32_t)len);
     if (len > 0u)
-        memcpy(wire + AIRY_IPC_PT_HEADER_SIZE, payload, len);
+        AIRY_MEMCPY(wire + AIRY_IPC_PT_HEADER_SIZE, payload, len);
 
     *out = wire;
     *out_len = total;
