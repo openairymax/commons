@@ -24,6 +24,7 @@
 
 #include <ctype.h>
 #include <string.h>
+#include <stdarg.h>
 #include <time.h>
 
 #include "atomic_compat.h"
@@ -278,32 +279,53 @@ void airy_trace_add_event(airy_trace_span_t *span, const char *name, const char 
     trace_mutex_unlock(&span->mutex);
 }
 
-static size_t trace_emit_events(char *buffer, size_t buffer_size, size_t offset,
-                               trace_event_t *event)
+/* snprintf 截断时返回「应有长度」而非实际写入量，直接 offset += 会让
+ * offset 越过 buffer_size，后续 buffer_size - offset 下溢成巨值，
+ * 构成越界写。统一经该包装追加：截断时把 offset 钳到 buffer_size-1
+ * （保持 NUL 终止），由导出循环的倍增扩容逻辑接力。 */
+static size_t trace_append(char *buffer, size_t buffer_size, size_t offset, const char *fmt, ...)
 {
-    offset += snprintf(buffer + offset, buffer_size - offset, "    \"events\": [\n");
+    if (!buffer || offset + 1 >= buffer_size)
+        return offset;
+
+    va_list ap;
+    va_start(ap, fmt);
+    int need = vsnprintf(buffer + offset, buffer_size - offset, fmt, ap);
+    va_end(ap);
+
+    if (need < 0)
+        return offset;
+    if ((size_t)need >= buffer_size - offset)
+        return buffer_size - 1;
+    return offset + (size_t)need;
+}
+
+static size_t trace_emit_events(char *buffer, size_t buffer_size, size_t offset,
+                                trace_event_t *event)
+{
+    offset = trace_append(buffer, buffer_size, offset, "    \"events\": [\n");
 
     int first_event = 1;
     while (event) {
         if (!first_event) {
-            offset += snprintf(buffer + offset, buffer_size - offset, ",\n");
+            offset = trace_append(buffer, buffer_size, offset, ",\n");
         }
         first_event = 0;
 
-        offset += snprintf(buffer + offset, buffer_size - offset,
-                           "      {\"name\": \"%s\", \"timestamp\": %lld", event->name,
-                           (long long)event->timestamp);
+        offset = trace_append(buffer, buffer_size, offset,
+                              "      {\"name\": \"%s\", \"timestamp\": %lld", event->name,
+                              (long long)event->timestamp);
 
         if (event->attributes[0]) {
-            offset += snprintf(buffer + offset, buffer_size - offset, ", \"attributes\": %s",
-                               event->attributes);
+            offset = trace_append(buffer, buffer_size, offset, ", \"attributes\": %s",
+                                  event->attributes);
         }
 
-        offset += snprintf(buffer + offset, buffer_size - offset, "}");
+        offset = trace_append(buffer, buffer_size, offset, "}");
         event = event->next;
     }
 
-    offset += snprintf(buffer + offset, buffer_size - offset, "\n    ]");
+    offset = trace_append(buffer, buffer_size, offset, "\n    ]");
     return offset;
 }
 
@@ -323,7 +345,7 @@ char *airy_trace_export(void)
     }
 
     size_t offset = 0;
-    offset += snprintf(buffer + offset, buffer_size - offset, "[\n");
+    offset = trace_append(buffer, buffer_size, offset, "[\n");
 
     airy_trace_span_t *span = g_trace_state.head;
     int first = 1;
@@ -332,44 +354,43 @@ char *airy_trace_export(void)
         trace_mutex_lock(&span->mutex);
 
         if (!first) {
-            offset += snprintf(buffer + offset, buffer_size - offset, ",\n");
+            offset = trace_append(buffer, buffer_size, offset, ",\n");
         }
         first = 0;
 
-        offset += snprintf(buffer + offset, buffer_size - offset, "  {\n");
-        offset += snprintf(buffer + offset, buffer_size - offset, "    \"trace_id\": \"%s\",\n",
-                           span->trace_id);
-        offset += snprintf(buffer + offset, buffer_size - offset, "    \"span_id\": \"%s\",\n",
-                           span->span_id);
+        offset = trace_append(buffer, buffer_size, offset, "  {\n");
+        offset = trace_append(buffer, buffer_size, offset, "    \"trace_id\": \"%s\",\n",
+                              span->trace_id);
+        offset = trace_append(buffer, buffer_size, offset, "    \"span_id\": \"%s\",\n",
+                              span->span_id);
 
         if (span->parent_id[0]) {
-            offset += snprintf(buffer + offset, buffer_size - offset,
-                               "    \"parent_id\": \"%s\",\n", span->parent_id);
+            offset = trace_append(buffer, buffer_size, offset, "    \"parent_id\": \"%s\",\n",
+                                  span->parent_id);
         }
 
-        offset +=
-            snprintf(buffer + offset, buffer_size - offset, "    \"name\": \"%s\",\n", span->name);
-        offset += snprintf(buffer + offset, buffer_size - offset, "    \"start_time\": %lld,\n",
-                           (long long)span->start_time);
+        offset = trace_append(buffer, buffer_size, offset, "    \"name\": \"%s\",\n", span->name);
+        offset =
+            trace_append(buffer, buffer_size, offset, "    \"start_time\": %lld,\n",
+                         (long long)span->start_time);
 
         if (span->end_time > 0) {
-            offset += snprintf(buffer + offset, buffer_size - offset, "    \"end_time\": %lld,\n",
-                               (long long)span->end_time);
-            offset +=
-                snprintf(buffer + offset, buffer_size - offset, "    \"duration_us\": %lld,\n",
-                         (long long)(span->end_time - span->start_time));
+            offset = trace_append(buffer, buffer_size, offset, "    \"end_time\": %lld,\n",
+                                  (long long)span->end_time);
+            offset = trace_append(buffer, buffer_size, offset, "    \"duration_us\": %lld,\n",
+                                  (long long)(span->end_time - span->start_time));
         }
 
-        offset += snprintf(buffer + offset, buffer_size - offset, "    \"status\": \"%s\",\n",
-                           atomic_load(&span->status) == 1 ? "ok" :
-                           atomic_load(&span->status) == 2 ? "error" :
-                                                             "running");
+        offset = trace_append(buffer, buffer_size, offset, "    \"status\": \"%s\",\n",
+                              atomic_load(&span->status) == 1 ? "ok" :
+                              atomic_load(&span->status) == 2 ? "error" :
+                                                                "running");
 
         if (span->event_count > 0) {
             offset = trace_emit_events(buffer, buffer_size, offset, span->events);
         }
 
-        offset += snprintf(buffer + offset, buffer_size - offset, "\n  }");
+        offset = trace_append(buffer, buffer_size, offset, "\n  }");
 
         trace_mutex_unlock(&span->mutex);
 
@@ -387,7 +408,7 @@ char *airy_trace_export(void)
         }
     }
 
-    offset += snprintf(buffer + offset, buffer_size - offset, "\n]");
+    offset = trace_append(buffer, buffer_size, offset, "\n]");
 
     trace_mutex_unlock(&g_trace_state.mutex);
 
