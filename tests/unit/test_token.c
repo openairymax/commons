@@ -119,6 +119,74 @@ static int test_token_utf8_decode(void)
     return 0;
 }
 
+/* CJK-R（0.1.21 P2）：truncate 切点必须吸附 UTF-8 字符边界，
+ * 不得产出非法 UTF-8（多字节字符拦腰截断） */
+static int utf8_valid(const char *s)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        unsigned char c = *p;
+        size_t n;
+        if (c < 0x80) {
+            p++;
+            continue;
+        }
+        if ((c & 0xE0) == 0xC0 && c >= 0xC2)
+            n = 1;
+        else if ((c & 0xF0) == 0xE0)
+            n = 2;
+        else if ((c & 0xF8) == 0xF0 && c <= 0xF4)
+            n = 3;
+        else
+            return 0;
+        for (size_t i = 0; i < n; i++) {
+            p++;
+            if ((*p & 0xC0) != 0x80)
+                return 0;
+        }
+        p++;
+    }
+    return 1;
+}
+
+static int test_token_truncate_cjk_boundary(void)
+{
+    /* 399 字节纯 CJK（133 个三字节字符，无垃圾尾字节） */
+    char cjk[400];
+    for (size_t i = 0; i + 3 <= 399; i += 3) {
+        cjk[i] = (char)0xE4;
+        cjk[i + 1] = (char)0xBD;
+        cjk[i + 2] = (char)0xA0;
+    }
+    cjk[399] = '\0';
+
+    airy_token_counter_t *ctr = airy_token_counter_create("generic");
+    TEST_ASSERT(ctr != NULL, "counter creation failed");
+
+    const char *sides[] = {NULL, "left", "middle"};
+    for (int i = 0; i < 3; i++) {
+        char *r = airy_token_counter_truncate(ctr, cjk, 8, sides[i]);
+        TEST_ASSERT(r != NULL, "truncate returned NULL");
+        TEST_ASSERT(strlen(r) < 400, "truncate did not shrink text");
+        TEST_ASSERT(utf8_valid(r), "truncate produced invalid UTF-8");
+        AIRY_FREE(r);
+    }
+
+    /* 极小预算不崩溃、不越界（0.1.21 P2 顺带修复的越界写路径） */
+    char *r = airy_token_counter_truncate(ctr, cjk, 1, "middle");
+    TEST_ASSERT(r != NULL, "middle truncate with tiny budget returned NULL");
+    TEST_ASSERT(utf8_valid(r), "tiny-budget middle truncate produced invalid UTF-8");
+    AIRY_FREE(r);
+
+    /* ASCII 行为不回归 */
+    r = airy_token_counter_truncate(ctr, "abcdefgh", 2, NULL);
+    TEST_ASSERT(r != NULL && strncmp(r, "ab", 2) == 0, "ASCII head truncate broken");
+    AIRY_FREE(r);
+
+    airy_token_counter_destroy(ctr);
+    return 0;
+}
+
 int main(void)
 {
     printf("agentrt/commons/token 单元测试\n");
@@ -126,6 +194,7 @@ int main(void)
     TEST_RUN(test_token_unknown_family);
     TEST_RUN(test_token_generic);
     TEST_RUN(test_token_utf8_decode);
+    TEST_RUN(test_token_truncate_cjk_boundary);
     printf("测试结果：%d 通过，%d 失败\n", passed_tests, failed_tests);
     return failed_tests > 0 ? 1 : 0;
 }

@@ -174,9 +174,35 @@ size_t airy_token_counter_count_batch(airy_token_counter_t *counter, const char 
     return 0;
 }
 
-/* 默认：保留头部并追加省略号。 */
+/* 截断切点吸附到 UTF-8 字符边界（CJK-R，0.1.21 P2）：按字节比例切割
+ * 会把多字节字符拦腰切断，产出非法 UTF-8。切点前回退/后前进至多 3 步
+ * （UTF-8 序列最长 4 字节），pos 边界保护保证非法输入不越界。 */
+static size_t utf8_snap_back(const char *s, size_t pos)
+{
+    int step = 0;
+
+    while (pos > 0 && step < 3 && ((unsigned char)s[pos] & 0xC0) == 0x80) {
+        pos--;
+        step++;
+    }
+    return pos;
+}
+
+static size_t utf8_snap_fwd(const char *s, size_t len, size_t pos)
+{
+    int step = 0;
+
+    while (pos < len && step < 3 && ((unsigned char)s[pos] & 0xC0) == 0x80) {
+        pos++;
+        step++;
+    }
+    return pos;
+}
+
+/* 默认：保留头部并追加省略号（切点吸附 UTF-8 边界）。 */
 static char *trunc_keep_head(const char *text, size_t target_chars)
 {
+    target_chars = utf8_snap_back(text, target_chars);
     char *result = AIRY_MALLOC(target_chars + 4);
     if (result) {
         __builtin_memcpy(result, text, target_chars);
@@ -215,14 +241,22 @@ char *airy_token_counter_truncate(airy_token_counter_t *counter, const char *tex
     char *result = NULL;
 
     if (side && strcmp(side, "left") == 0) {
-        result = AIRY_MALLOC(target_chars + 4);
+        /* 尾段起点向后吸附 UTF-8 边界：禁止从多字节字符中间开始保留。 */
+        size_t tail_from = utf8_snap_fwd(text, length, length - target_chars);
+        size_t keep = length - tail_from;
+        result = AIRY_MALLOC(keep + 4);
         if (result) {
-            __builtin_memcpy(result, text + length - target_chars, target_chars);
-            result[target_chars] = '\0';
-            snprintf(result + target_chars, 4, "...");
+            __builtin_memcpy(result, text + tail_from, keep);
+            result[keep] = '\0';
+            snprintf(result + keep, 4, "...");
         }
     } else if (side && strcmp(side, "middle") == 0) {
-        size_t half = target_chars / 2;
+        /* 头段终点向前吸附、尾段起点向后吸附（CJK-R）；先判容量再取余
+         * 量，避免极小 target 下 remaining_space 无符号下溢导致越界写。 */
+        size_t half = utf8_snap_back(text, target_chars / 2);
+        size_t tail_from = utf8_snap_fwd(text, length, length - (target_chars - half));
+        size_t tail_len = length - tail_from;
+        size_t used = half + 15; /* "...[truncated]..." 占位长度 */
         result = AIRY_MALLOC(target_chars + 8);
         if (!result) {
             airy_mtx_unlock(&counter->mutex);
@@ -231,13 +265,17 @@ char *airy_token_counter_truncate(airy_token_counter_t *counter, const char *tex
         __builtin_memcpy(result, text, half);
         result[half] = '\0';
         snprintf(result + half, target_chars + 8 - half, "...[truncated]...");
-        size_t remaining_space = target_chars + 8 - (half + 15);
-        if (remaining_space > 0) {
-            size_t copy_len = (target_chars - half) < (remaining_space - 1) ?
-                                  (target_chars - half) :
-                                  (remaining_space - 1);
-            __builtin_memcpy(result + half + 15, text + length - (target_chars - half), copy_len);
-            result[half + 15 + copy_len] = '\0';
+        if (used + 1 <= target_chars + 8 && tail_len > 0) {
+            size_t room = target_chars + 8 - used - 1; /* 留 1 字节给 NUL */
+            /* 余量耗尽时截尾终点吸附回字符边界：宁可整字符放弃，
+             * 不可在多字节字符腰上结束（否则结果仍是非法 UTF-8）。 */
+            size_t copy_end = utf8_snap_back(text, tail_from +
+                                             (tail_len < room ? tail_len : room));
+            size_t copy_len = copy_end > tail_from ? copy_end - tail_from : 0;
+            if (copy_len > 0) {
+                __builtin_memcpy(result + used, text + tail_from, copy_len);
+                result[used + copy_len] = '\0';
+            }
         }
     } else {
         result = trunc_keep_head(text, target_chars);
