@@ -351,6 +351,9 @@ char *airy_trace_export(void)
     int first = 1;
 
     while (span) {
+        size_t span_start = offset;
+
+    retry_span:
         trace_mutex_lock(&span->mutex);
 
         if (!first) {
@@ -393,6 +396,23 @@ char *airy_trace_export(void)
         offset = trace_append(buffer, buffer_size, offset, "\n  }");
 
         trace_mutex_unlock(&span->mutex);
+
+        /* 截断判定：trace_append 截断时把 offset 钳到 buffer_size-1，此后本
+         * span 的追加全部变成空操作——仅靠整条 span 之后的扩容补不回已丢
+         * 失的尾段，导出 JSON 会在这里断掉。被钳制即扩容并从本 span 起点
+         * 重发，直到完整写入（恰好写满到 size-1 的无损情形只是多一次重发）。 */
+        if (offset >= buffer_size - 1) {
+            buffer_size *= 2;
+            char *new_buffer = (char *)AIRY_REALLOC(buffer, buffer_size);
+            if (!new_buffer) {
+                trace_mutex_unlock(&g_trace_state.mutex);
+                AIRY_FREE(buffer);
+                AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "trace export grow failed");
+            }
+            buffer = new_buffer;
+            offset = span_start;
+            goto retry_span;
+        }
 
         span = span->next;
 

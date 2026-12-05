@@ -73,6 +73,8 @@ set(UNIT_TEST_SOURCES
     # A-IPC 类型化载荷编解码（g48 R6：JSON-RPC 直通/文本加帧往返、
     # 非帧归类、帧损坏拒解、is_framed 判别与 name 映射）
     unit/test_ipc_payload.c
+    # trace 导出 JSON 截断回归（0.1.21 §45.19 T1：单 span 超余量时扩容重发）
+    unit/test_trace.c
 )
 
 # 任务检查点读回（g48 R6：save→load 往返一致、损坏/篡改拒载、
