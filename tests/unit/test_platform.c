@@ -461,61 +461,6 @@ static int test_file_lock(void)
     return 0;
 }
 
-#if !defined(_WIN32)
-/*
- * P0-1 回归：旧实现在超时预算内整段睡眠，短命令在睡眠期间退出后仍被判
- * 超时且子进程不被收割。此用例让子进程立即退出、预算给足 30s，等待必须
- * 在 500ms 内返回真实退出码——旧实现会睡满分片后误报 AIRY_ERR_TIMEOUT。
- */
-static int test_early_reap(void)
-{
-    airy_process_info_t proc;
-    char *argv[] = {(char *)"/bin/sh", (char *)"-c", (char *)"exit 7", NULL};
-    TEST_ASSERT(airy_process_start("/bin/sh", argv, NULL, &proc) == 0,
-                "start should succeed");
-
-    uint64_t t0 = airy_time_ms();
-    int code = -1;
-    int rc = airy_process_wait(&proc, 30000, &code);
-    uint64_t dt = airy_time_ms() - t0;
-    printf("  early reap: rc=%d code=%d elapsed=%llums\n", rc, code,
-           (unsigned long long)dt);
-
-    TEST_ASSERT(rc == 0, "wait should succeed for exited child");
-    TEST_ASSERT(code == 7, "exit code should be propagated");
-    TEST_ASSERT(dt < 500, "wait must return promptly instead of burning budget");
-    airy_process_close_pipes(&proc);
-    return 0;
-}
-
-/*
- * P0-1 回归：超时精度。子进程活 5s、预算 500ms，等待必须按单调时钟
- * deadline 返回，偏差不超过一个分片（旧实现按 1s 粒度睡眠，短预算会
- * 明显拖长）；随后 SIGKILL 并等待，验证超时后仍可正常收割。
- */
-static int test_wait_cut(void)
-{
-    airy_process_info_t proc;
-    char *argv[] = {(char *)"/bin/sh", (char *)"-c", (char *)"sleep 5", NULL};
-    TEST_ASSERT(airy_process_start("/bin/sh", argv, NULL, &proc) == 0,
-                "start should succeed");
-
-    uint64_t t0 = airy_time_ms();
-    int code = -1;
-    int rc = airy_process_wait(&proc, 500, &code);
-    uint64_t dt = airy_time_ms() - t0;
-    printf("  wait cut: rc=%d elapsed=%llums\n", rc, (unsigned long long)dt);
-
-    TEST_ASSERT(rc != 0, "short budget should time out");
-    TEST_ASSERT(dt >= 450 && dt < 900, "timeout should honor the budget");
-
-    TEST_ASSERT(airy_process_kill(&proc) == 0, "kill should succeed");
-    TEST_ASSERT(airy_process_wait(&proc, 5000, &code) == 0, "reap after kill");
-    airy_process_close_pipes(&proc);
-    return 0;
-}
-#endif
-
 int main(void)
 {
     printf("===========================================\n");
@@ -544,8 +489,6 @@ int main(void)
     TEST_RUN(test_pipe_io);
     TEST_RUN(test_spawn_reap);
     TEST_RUN(test_spawn_env_cwd);
-    TEST_RUN(test_early_reap);
-    TEST_RUN(test_wait_cut);
 #endif
 
     printf("\n===========================================\n");

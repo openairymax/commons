@@ -75,6 +75,8 @@ set(UNIT_TEST_SOURCES
     unit/test_ipc_payload.c
     # trace 导出 JSON 截断回归（0.1.21 §45.19 T1：单 span 超余量时扩容重发）
     unit/test_trace.c
+    # 子进程等待墙钟回归（0.1.21 §45.23 P0-1：早退不烧预算、超时按 deadline）
+    unit/test_process_wait.c
 )
 
 # 任务检查点读回（g48 R6：save→load 往返一致、损坏/篡改拒载、
@@ -153,9 +155,10 @@ foreach(test_source ${UNIT_TEST_SOURCES})
         airy_core
     )
 
-    # 路径体系用例需按环境分进程注册（见文件末尾），通用注册会落到真实
-    # $HOME/.airymaxrt，故对其跳过。
-    if(NOT test_source STREQUAL "unit/test_platform_paths.c")
+    # 路径体系与等待回归均按用例分条注册（见文件末尾），跳过通用注册以免
+    # 同名可执行体被整体重复执行、并让 ctest 名称与施工卡一致。
+    if(NOT test_source STREQUAL "unit/test_platform_paths.c" AND
+       NOT test_source STREQUAL "unit/test_process_wait.c")
         add_test(
             NAME "commons_test_${test_name}"
             COMMAND ${test_name}
@@ -178,4 +181,14 @@ if(TARGET test_platform_paths)
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(commons_test_platform_paths_override PROPERTIES
         ENVIRONMENT "AIRY_HOME=${AIRY_PATHS_TEST_HOME};AIRY_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/paths-test-run")
+endif()
+
+# P0-1 等待语义：同一可执行体按用例名分两条注册，名称与 §45.23 施工卡一致。
+if(TARGET test_process_wait)
+    add_test(NAME commons_test_process_wait_early_exit
+             COMMAND test_process_wait early_exit
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME commons_test_process_wait_timeout_accuracy
+             COMMAND test_process_wait timeout_accuracy
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 endif()
