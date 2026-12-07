@@ -111,7 +111,10 @@ static const char *find_pattern(const char *message, const sensitive_field_t *pa
 
         if (pos > message) {
             char prev = *(pos - 1);
-            if (!isspace(prev) && prev != '"' && prev != '\'' && prev != ',') {
+            /* '?' '&' ';' '/' 是 URL/查询串字段边界：?token=xxx、&access_token=yyy
+             * 若按普通标识符前缀判定会被整体跳过，导致查询串凭证不脱敏。 */
+            if (!isspace(prev) && prev != '"' && prev != '\'' && prev != ',' && prev != '?' &&
+                prev != '&' && prev != ';' && prev != '/') {
                 pos++;
                 continue;
             }
@@ -238,6 +241,16 @@ void log_sanitizer_init(size_t max_fields)
     g_pattern_capacity = max_fields > 0 ? max_fields : 32;
     g_patterns = AIRY_CALLOC(g_pattern_capacity, sizeof(sensitive_field_t));
     g_pattern_count = 0;
+
+    if (!g_patterns) {
+        /* 分配失败：不得进入下面的写入循环（对 NULL 下标写会崩溃），
+         * 以零模式降级：后续脱敏按"无命中"处理。 */
+        g_pattern_capacity = 0;
+        g_initialized = 1;
+        airy_mtx_unlock(&g_mutex);
+        SVC_LOG_ERROR("C-L02: SANITIZER: allocation failed, running without patterns");
+        return;
+    }
 
     for (size_t i = 0; i < sizeof(default_patterns) / sizeof(default_patterns[0]); i++) {
         if (g_pattern_count < g_pattern_capacity) {

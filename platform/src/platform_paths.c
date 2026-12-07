@@ -16,9 +16,15 @@
 #if defined(_WIN32)
 #define PLATFORM_STAT_STRUCT struct _stat
 #define PLATFORM_STAT(p, st) _stat((p), (st))
+/* Windows 无 lstat；_stat 不跟随 reparse point 的语义差异在删除场景可接受，
+ * 且 remove() 删除的是链接本身。 */
+#define PLATFORM_LSTAT(p, st) _stat((p), (st))
 #else
 #define PLATFORM_STAT_STRUCT struct stat
 #define PLATFORM_STAT(p, st) stat((p), (st))
+/* 目录树删除必须用 lstat：stat 会跟随软链，把链外目录当作本树子树递归
+ * 删除，造成越界删除。 */
+#define PLATFORM_LSTAT(p, st) lstat((p), (st))
 #endif
 
 /* ==================== AIRY_HOME path system ====================
@@ -487,7 +493,7 @@ static int paths_rm_entry(const char *path, const char *name)
     char child[AIRY_PATH_MAX];
     snprintf(child, sizeof(child), "%s/%s", path, name);
     PLATFORM_STAT_STRUCT cst;
-    if (PLATFORM_STAT(child, &cst) != 0)
+    if (PLATFORM_LSTAT(child, &cst) != 0)
         return 0;
     if (S_ISDIR(cst.st_mode))
         return paths_rm_rf(child);
@@ -499,7 +505,7 @@ static int paths_rm_rf(const char *path)
     if (!path || !path[0])
         return -1;
     PLATFORM_STAT_STRUCT st;
-    if (PLATFORM_STAT(path, &st) != 0)
+    if (PLATFORM_LSTAT(path, &st) != 0)
         return 0; /* not exists → idempotent */
     if (!S_ISDIR(st.st_mode))
         return (remove(path) == 0) ? 0 : -1;

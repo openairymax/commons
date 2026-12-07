@@ -25,6 +25,15 @@
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #endif
+/* 同理必须先于 poison 拉入 OpenSSL 的 bio.h：OpenSSL 3.0.x 的
+ * BIO_meth_set_gets() 原型以 gets 作为形参名（3.5 起才改名），
+ * 若在毒化 gets 之后首次解析，会在系统头内报 poisoned "gets"。
+ * __has_include 保持可选依赖：未安装 OpenSSL 时不引入。 */
+#if defined(__has_include)
+#if __has_include(<openssl/bio.h>)
+#include <openssl/bio.h>
+#endif
+#endif
 
 #pragma GCC poison malloc
 #pragma GCC poison free

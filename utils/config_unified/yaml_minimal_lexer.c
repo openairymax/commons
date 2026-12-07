@@ -297,6 +297,16 @@ char *parse_plain_scalar(struct parse_ctx *ctx, int end_indent)
             break;
         if (c == '\n' || c == '\r')
             break;
+        /* YAML 的纯量允许内部含空格（如 name: 禁止 shell 逃逸型执行）。
+         * 空格只有在后接 '#'（行内注释，上一分支已处理）或处于末尾时才有
+         * 结构含义，故此处按普通字符累积，末尾统一裁剪。 */
+        if (c == ' ' || c == '\t') {
+            advance(ctx);
+            if (!buf_reserve(&buf, &cap, len))
+                return NULL;
+            buf[len++] = c;
+            continue;
+        }
         if (!is_plain_scalar_char(c))
             break;
 

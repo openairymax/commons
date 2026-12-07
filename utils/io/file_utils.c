@@ -30,8 +30,14 @@ int _commit(int fd);
 int _write(int fd, const void *buf, unsigned count);
 #define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
 #define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
+/* Windows 无 lstat；目录树删除对 reparse point 的处理由 remove() 保证
+ * 删除链接本身。 */
+#define AIRY_LSTAT(p, st) stat((p), (st))
 #else
 #include <unistd.h>
+/* 目录树删除必须用 lstat：stat 会跟随软链，把链外目录当作本树子树递归
+ * 删除，造成越界删除。 */
+#define AIRY_LSTAT(p, st) lstat((p), (st))
 #endif
 
 /**
@@ -386,7 +392,7 @@ int airy_io_remove_dir_recursive(const char *path)
         return AIRY_EINVAL;
 
     struct stat st = {0};
-    if (stat(path, &st) != 0)
+    if (AIRY_LSTAT(path, &st) != 0)
         return 0; /* not exists → idempotent success */
 
     if (!S_ISDIR(st.st_mode))
@@ -403,7 +409,7 @@ int airy_io_remove_dir_recursive(const char *path)
             continue;
         snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
         struct stat cst = {0};
-        if (stat(child, &cst) != 0)
+        if (AIRY_LSTAT(child, &cst) != 0)
             continue;
         if (S_ISDIR(cst.st_mode)) {
             if (airy_io_remove_dir_recursive(child) != 0) {

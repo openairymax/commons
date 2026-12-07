@@ -24,6 +24,7 @@
 
 #include "platform_sandbox.h"
 #include "platform_internal.h"
+#include "logging_compat.h"
 
 #if defined(__linux__)
 
@@ -467,13 +468,20 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
     if (!sb || !sb->enabled)
         return 0; /* 默认关闭 / NULL：零开销 no-op */
 
-    /* Landlock 与 seccomp 独立分层：一层失败不阻断另一层。
-     * 两者皆失败才上报（Landlock 无头文件时依赖 seccomp 仍可成立）。 */
+    /* fail-closed：enabled=1 表示调用方要求隔离。任何一层失败都不能
+     * 静默降级为“部分生效”——尤其 Landlock 失败时文件系统隔离完全缺失，
+     * 却返回成功会让调用方误以为沙箱已生效。 */
     int rc_ll = landlock_apply(sb);
     int rc_sc = seccomp_apply(sb);
 
-    if (rc_ll != 0 && rc_sc != 0)
+    if (rc_ll != 0) {
+        AIRY_LOG_ERROR("native sandbox: landlock layer failed rc=%d, refusing fail-open", rc_ll);
         return -1;
+    }
+    if (rc_sc != 0) {
+        AIRY_LOG_ERROR("native sandbox: seccomp layer failed rc=%d, refusing fail-open", rc_sc);
+        return -1;
+    }
     return 0;
 }
 
