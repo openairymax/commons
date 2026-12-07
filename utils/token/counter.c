@@ -237,7 +237,7 @@ char *airy_token_counter_truncate(airy_token_counter_t *counter, const char *tex
         size_t half = utf8_snap_back(text, target_chars / 2);
         size_t tail_from = utf8_snap_fwd(text, length, length - (target_chars - half));
         size_t tail_len = length - tail_from;
-        size_t used = half + 15; /* "...[truncated]..." 占位长度 */
+        size_t used = half + 17; /* "...[truncated]..." 实际 17 字节 */
         result = AIRY_MALLOC(target_chars + 8);
         if (!result) {
             airy_mtx_unlock(&counter->mutex);
