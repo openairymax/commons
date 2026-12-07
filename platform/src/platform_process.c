@@ -539,10 +539,13 @@ int airy_process_wait(airy_process_info_t *proc, uint32_t timeout_ms, int *exit_
                 result = 0;
                 break;
             }
+            /* 以 10ms 分片睡眠：整段睡满会在子进程提前退出时把调用方
+             * 拖到超时上限，短命令的等待延迟与后台进程的及时收割都受损。 */
             uint64_t remain_ms = deadline_ms - now_ms;
+            uint64_t slice_ms = remain_ms < 10 ? remain_ms : 10;
             struct timespec ts;
-            ts.tv_sec = (time_t)(remain_ms / 1000);
-            ts.tv_nsec = (long)((remain_ms % 1000) * 1000000);
+            ts.tv_sec = (time_t)(slice_ms / 1000);
+            ts.tv_nsec = (long)((slice_ms % 1000) * 1000000);
             nanosleep(&ts, NULL);
         }
 
