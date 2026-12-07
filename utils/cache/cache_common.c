@@ -208,6 +208,9 @@ static void entry_reap(cache_impl_t *cache, unsigned int idx, cache_entry_t *ent
 static void evict_lru(cache_impl_t *cache)
 {
     if (!cache->lru_tail) {
+        /* LRU 链与 size 失配（异常状态）：清零 size 让驱逐循环终止，
+         * 否则 while (size > capacity) 会空转死循环。 */
+        cache->size = 0;
         return;
     }
 
@@ -325,13 +328,17 @@ void cache_put(cache_t cache, const void *key, const void *value)
     }
 
     cache_impl_t *impl = (cache_impl_t *)cache;
-    if (impl->capacity == 0) {
-        return;
-    }
 
     unsigned int idx = impl->manager.hash_func(key);
 
     sync_mutex_lock_ex(impl->lock, NULL);
+
+    /* capacity 必须在锁内读取：与 cache_set_capacity 并发时锁外快照可能
+     * 已过期。 */
+    if (impl->capacity == 0) {
+        sync_mutex_unlock_ex(impl->lock);
+        return;
+    }
 
     cache_entry_t *existing = bucket_find(impl, idx, key);
     if (existing) {
