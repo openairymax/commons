@@ -11,6 +11,9 @@
  *   - timeout_accuracy：子进程活 5s、预算 500ms，等待须按 deadline 返回，
  *     偏差不超过一个分片，且超时后仍可 SIGKILL 并收割。
  *
+ * 子进程直接复用本测试二进制（self-spawn），不经过 shell：Windows 下
+ * cmd.exe 的 /c 引号规则会把 "exit 7" 当成命令名，导致用例误报。
+ *
  * 两个用例由 ctest 分条注册（commons_test_process_wait_early_exit /
  * commons_test_process_wait_timeout_accuracy），名称与施工卡一致。
  */
@@ -28,19 +31,14 @@
         }                                       \
     } while (0)
 
-#if defined(_WIN32)
-#define CASE_EXE "cmd.exe"
-#define CASE_FLAG "/c"
-#define CASE_QUIT "exit 7"
-#define CASE_IDLE "ping -n 6 127.0.0.1 >nul"
-#define CUT_SLACK_MS 1500
-#else
-#define CASE_EXE "/bin/sh"
-#define CASE_FLAG "-c"
-#define CASE_QUIT "exit 7"
-#define CASE_IDLE "sleep 5"
+/* 子进程模式：由本二进制自身执行，避免 shell 解释与跨平台命令差异。 */
+#define CHILD_QUIT "child_quit"
+#define CHILD_SLEEP "child_sleep"
+
+/* 超时用例允许的分片抖动上限。 */
 #define CUT_SLACK_MS 900
-#endif
+
+static const char *g_self;
 
 static void show(const char *tag, int rc, int code, uint64_t ms)
 {
@@ -50,13 +48,13 @@ static void show(const char *tag, int rc, int code, uint64_t ms)
 
 static int case_early_exit(void)
 {
-    char *argv[] = {(char *)CASE_EXE, (char *)CASE_FLAG, (char *)CASE_QUIT, NULL};
+    char *argv[] = {(char *)g_self, (char *)CHILD_QUIT, NULL};
     airy_process_info_t proc;
     uint64_t t0, dt;
     int code = -1;
     int rc;
 
-    TEST_ASSERT(airy_process_start(CASE_EXE, argv, NULL, &proc) == 0,
+    TEST_ASSERT(airy_process_start(g_self, argv, NULL, &proc) == 0,
                 "start should succeed");
     t0 = airy_time_ms();
     rc = airy_process_wait(&proc, 30000, &code);
@@ -74,13 +72,13 @@ static int case_early_exit(void)
 
 static int case_timeout(void)
 {
-    char *argv[] = {(char *)CASE_EXE, (char *)CASE_FLAG, (char *)CASE_IDLE, NULL};
+    char *argv[] = {(char *)g_self, (char *)CHILD_SLEEP, NULL};
     airy_process_info_t proc;
     uint64_t t0, dt;
     int code = -1;
     int rc;
 
-    TEST_ASSERT(airy_process_start(CASE_EXE, argv, NULL, &proc) == 0,
+    TEST_ASSERT(airy_process_start(g_self, argv, NULL, &proc) == 0,
                 "start should succeed");
     t0 = airy_time_ms();
     rc = airy_process_wait(&proc, 500, &code);
@@ -101,6 +99,15 @@ static int case_timeout(void)
 
 int main(int argc, char **argv)
 {
+    g_self = argv[0];
+
+    if (argc > 1 && strcmp(argv[1], CHILD_QUIT) == 0) {
+        return 7;
+    }
+    if (argc > 1 && strcmp(argv[1], CHILD_SLEEP) == 0) {
+        airy_sleep_ms(5000);
+        return 0;
+    }
     if (argc > 1 && strcmp(argv[1], "early_exit") == 0) {
         return case_early_exit();
     }
