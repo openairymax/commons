@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "../memory/airy_memory.h"
+#include "../string/safe_utf8.h"
 #include "../string/string_compat.h"
 #include "error.h"
 
@@ -176,28 +177,8 @@ size_t airy_token_counter_count_batch(airy_token_counter_t *counter, const char 
 
 /* 截断切点吸附到 UTF-8 字符边界（CJK-R，0.1.21 P2）：按字节比例切割
  * 会把多字节字符拦腰切断，产出非法 UTF-8。切点前回退/后前进至多 3 步
- * （UTF-8 序列最长 4 字节），pos 边界保护保证非法输入不越界。 */
-static size_t utf8_snap_back(const char *s, size_t pos)
-{
-    int step = 0;
-
-    while (pos > 0 && step < 3 && ((unsigned char)s[pos] & 0xC0) == 0x80) {
-        pos--;
-        step++;
-    }
-    return pos;
-}
-
-static size_t utf8_snap_fwd(const char *s, size_t len, size_t pos)
-{
-    int step = 0;
-
-    while (pos < len && step < 3 && ((unsigned char)s[pos] & 0xC0) == 0x80) {
-        pos++;
-        step++;
-    }
-    return pos;
-}
+ * （UTF-8 序列最长 4 字节），pos 边界保护保证非法输入不越界。
+ * 边界吸附实现统一委托 commons safe_utf8.h（SSoT），本文件不再私藏副本。 */
 
 /* 默认：保留头部并追加省略号（切点吸附 UTF-8 边界）。 */
 static char *trunc_keep_head(const char *text, size_t target_chars)

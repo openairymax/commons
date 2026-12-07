@@ -41,6 +41,43 @@ size_t utf8_seq_len(unsigned char first);
 size_t utf8_prefix_len(const char *s, size_t len);
 
 
+/**
+ * @brief 将位置回退到 UTF-8 字符起始边界（最多 3 个续字节）。
+ *
+ * 按字节比例截断时切点可能落在多字节序列中间；调用方以 s[pos] 判定，
+ * 需保证 pos <= 实际长度。移植自 token 截断与记忆压缩的历史私藏副本，
+ * 现统一收敛到本文件，避免两份实现漂移。
+ */
+static inline size_t utf8_snap_back(const char *s, size_t pos)
+{
+    int step = 0;
+
+    while (pos > 0 && step < 3 && ((unsigned char)s[pos] & 0xC0) == 0x80) {
+        pos--;
+        step++;
+    }
+    return pos;
+}
+
+
+/**
+ * @brief 将位置前进到 UTF-8 字符起始边界（最多 3 个续字节）。
+ *
+ * 与 utf8_snap_back 对称，用于尾段截断的起点吸附；pos < len 时读取
+ * s[pos]，调用方需保证 pos <= len。
+ */
+static inline size_t utf8_snap_fwd(const char *s, size_t len, size_t pos)
+{
+    int step = 0;
+
+    while (pos < len && step < 3 && ((unsigned char)s[pos] & 0xC0) == 0x80) {
+        pos++;
+        step++;
+    }
+    return pos;
+}
+
+
 bool utf8_decode(const unsigned char *s, size_t avail, size_t *n, uint32_t *cp);
 
 #ifdef __cplusplus
