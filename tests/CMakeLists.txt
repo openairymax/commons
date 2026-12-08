@@ -192,3 +192,10 @@ if(TARGET test_process_wait)
              COMMAND test_process_wait timeout_accuracy
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 endif()
+
+# argv 转义（0.1.21 复审：Windows CRT 引号规则；实现只在 Windows 腿编译）。
+if(WIN32 AND TARGET test_process_wait)
+    add_test(NAME commons_test_process_wait_win_argv
+             COMMAND test_process_wait win_argv
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+endif()

@@ -97,6 +97,31 @@ static int case_timeout(void)
     return 0;
 }
 
+#if AIRY_PLATFORM_WINDOWS
+/* Windows CRT 命令行转义回归（0.1.21 复审：argv 构造自进程主文件解出）。
+ * 该符号只在 Windows 分支编译，故用例只在 Windows 腿注册与执行。 */
+void airy_win_build_argv(const char *executable, char *const argv[], char *cmdline, size_t cap);
+
+static int case_win_argv(void)
+{
+    char *argv[] = {(char *)"app.exe", (char *)"plain", (char *)"with space",
+                    (char *)"quote\"inside", (char *)"trail\\",
+                    (char *)"C:\\dir with space\\", NULL};
+    char line[512];
+
+    airy_win_build_argv("C:\\Program Files\\app.exe", argv, line, sizeof(line));
+    TEST_ASSERT(strstr(line, "\"C:\\Program Files\\app.exe\"") != NULL,
+                "executable with spaces must be quoted");
+    TEST_ASSERT(strstr(line, " plain") != NULL, "plain argument stays bare");
+    TEST_ASSERT(strstr(line, "\"with space\"") != NULL, "space argument is quoted");
+    TEST_ASSERT(strstr(line, "\"quote\\\"inside\"") != NULL, "embedded quote is escaped");
+    TEST_ASSERT(strstr(line, " trail\\") != NULL, "trailing backslash kept when bare");
+    TEST_ASSERT(strstr(line, "\"C:\\dir with space\\\\\"") != NULL,
+                "tail backslash doubles before the closing quote");
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     g_self = argv[0];
@@ -114,6 +139,11 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "timeout_accuracy") == 0) {
         return case_timeout();
     }
+#if AIRY_PLATFORM_WINDOWS
+    if (argc > 1 && strcmp(argv[1], "win_argv") == 0) {
+        return case_win_argv();
+    }
+#endif
     if (case_early_exit() != 0) {
         return 1;
     }
