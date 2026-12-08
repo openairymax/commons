@@ -37,7 +37,7 @@
     "POSIX strict semantics: set -e plus pipefail, so a failing command or pipeline stage fails the call (default true; false restores plain sh -c semantics)."
 #define AIRY_TOOL_MKDIRS_DESC "Create missing parent directories (default true)."
 #define AIRY_TOOL_PRIV_DESC \
-    "Run the command through the audited privileged channel (no OS sandbox). Only a single simple command whose program is on the compiled whitelist (dnf/rpm/systemctl) is accepted; pipes, redirections, chaining, quotes and variable expansion are rejected. A local absolute path to an .rpm file is accepted as a package argument."
+    "Run the command through the audited privileged channel (no OS sandbox). Only a single simple command whose program is on the compiled whitelist (dnf/rpm/systemctl) is accepted; pipes, redirections, chaining, quotes, variable expansion and path separators are rejected, so a local .rpm file path is not accepted as a package argument."
 
 #define AIRY_TOOL_JSON_FS_READ \
     "{\"type\":\"function\",\"function\":{\"name\":\"fs_read\"," \
