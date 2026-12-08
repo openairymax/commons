@@ -133,7 +133,7 @@ int airy_process_start(const char *executable, char *const argv[], char *const e
     AIRY_MEMSET(&pi, 0, sizeof(pi));
 
     char cmdline[4096];
-    airy_win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
+    airy_win_build_argv(executable, argv, cmdline, sizeof(cmdline));
 
     BOOL success =
         CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
@@ -264,7 +264,7 @@ int airy_process_run_capture_ex(const char *executable, char *const argv[], char
 
     /* 用 CreateProcess + 匿名管道替代 _popen：命令行不经 cmd.exe 解释，
      * 与 POSIX fork/execvp 的行为对齐，也不存在 shell 注入面。 */
-    airy_win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
+    airy_win_build_argv(executable, argv, cmdline, sizeof(cmdline));
     sa.nLength = sizeof(SECURITY_ATTRIBUTES);
     sa.lpSecurityDescriptor = NULL;
     sa.bInheritHandle = TRUE;
@@ -326,7 +326,7 @@ int airy_process_spawn(const char *executable, char *const argv[],
     }
 
     char cmdline[4096];
-    airy_win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
+    airy_win_build_argv(executable, argv, cmdline, sizeof(cmdline));
 
     char *env_block = NULL;
     if (opt && opt->env) {

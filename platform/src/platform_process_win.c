@@ -52,7 +52,7 @@ static size_t win_quote_arg(char *dst, size_t cap, size_t off, const char *arg)
     return off;
 }
 
-void airy_win_build_cmdline(const char *executable, char *const argv[], char *cmdline, size_t cap)
+void airy_win_build_argv(const char *executable, char *const argv[], char *cmdline, size_t cap)
 {
     if (cap == 0)
         return;
