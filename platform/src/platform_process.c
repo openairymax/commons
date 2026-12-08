@@ -57,15 +57,63 @@ static void cap_seal(char *output, size_t output_size, size_t off)
 
 #if AIRY_PLATFORM_WINDOWS
 
+/* 按 Windows CRT 解析规则追加一个参数：空串、含空白或引号时整体加引号；
+ * 引号前的反斜杠加倍，闭引号前的尾部反斜杠也加倍，否则参数会被拆开的
+ * 同时路径尾部反斜杠会吞掉闭引号。缓冲不足时截断并保持 NUL 结尾。 */
+static size_t win_quote_arg(char *dst, size_t cap, size_t off, const char *arg)
+{
+    int need_quote = (arg[0] == '\0');
+    for (const char *p = arg; *p; p++) {
+        if (*p == ' ' || *p == '\t' || *p == '"') {
+            need_quote = 1;
+            break;
+        }
+    }
+    if (off + 1 >= cap)
+        return off;
+    if (need_quote && off + 1 < cap)
+        dst[off++] = '"';
+
+    size_t bs = 0;
+    for (const char *p = arg; *p; p++) {
+        if (*p == '\\') {
+            bs++;
+            continue;
+        }
+        if (*p == '"') {
+            for (size_t i = 0; i < bs * 2 + 1 && off + 1 < cap; i++)
+                dst[off++] = '\\';
+            if (off + 1 < cap)
+                dst[off++] = '"';
+        } else {
+            for (size_t i = 0; i < bs && off + 1 < cap; i++)
+                dst[off++] = '\\';
+            if (off + 1 < cap)
+                dst[off++] = *p;
+        }
+        bs = 0;
+    }
+    size_t tail = need_quote ? bs * 2 : bs;
+    for (size_t i = 0; i < tail && off + 1 < cap; i++)
+        dst[off++] = '\\';
+    if (need_quote && off + 1 < cap)
+        dst[off++] = '"';
+    dst[off] = '\0';
+    return off;
+}
+
 /* Build a quoted Windows command line from argv (argv[0] is skipped; the
  * executable is quoted separately), shared by start/run_capture/spawn. */
 static void win_build_cmdline(const char *executable, char *const argv[], char *cmdline, size_t cap)
 {
-    snprintf(cmdline, cap, "\"%s\"", executable);
+    if (cap == 0)
+        return;
+    cmdline[0] = '\0';
+    size_t off = win_quote_arg(cmdline, cap, 0, executable);
     for (int i = 1; argv && argv[i]; i++) {
-        size_t remaining = cap - strlen(cmdline);
-        if (remaining > 0)
-            snprintf(cmdline + strlen(cmdline), remaining, " \"%s\"", argv[i]);
+        if (off + 1 < cap)
+            cmdline[off++] = ' ';
+        off = win_quote_arg(cmdline, cap, off, argv[i]);
     }
 }
 
