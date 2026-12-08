@@ -77,7 +77,7 @@ void airy_log_write(int level, const char *file, int line, const char *fmt, ...)
 }
 
 #if defined(__GNUC__) || defined(__clang__)
-static void __attribute__((constructor)) logging_module_constructor(void)
+static void __attribute__((constructor)) log_mod_ctor(void)
 {
     ensure_log_initialized();
 }
@@ -85,10 +85,9 @@ static void __attribute__((constructor)) logging_module_constructor(void)
 
 #if defined(_MSC_VER)
 #pragma section(".CRT$XCU", read)
-static void __cdecl logging_module_constructor(void)
+static void __cdecl log_mod_ctor(void)
 {
     ensure_log_initialized();
 }
-__declspec(allocate(".CRT$XCU")) void(__cdecl *logging_module_constructor_ptr)(void) =
-    logging_module_constructor;
+__declspec(allocate(".CRT$XCU")) void(__cdecl *log_mod_ctor_ptr)(void) = log_mod_ctor;
 #endif
