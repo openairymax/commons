@@ -57,66 +57,6 @@ static void cap_seal(char *output, size_t output_size, size_t off)
 
 #if AIRY_PLATFORM_WINDOWS
 
-/* 按 Windows CRT 解析规则追加一个参数：空串、含空白或引号时整体加引号；
- * 引号前的反斜杠加倍，闭引号前的尾部反斜杠也加倍，否则参数会被拆开的
- * 同时路径尾部反斜杠会吞掉闭引号。缓冲不足时截断并保持 NUL 结尾。 */
-static size_t win_quote_arg(char *dst, size_t cap, size_t off, const char *arg)
-{
-    int need_quote = (arg[0] == '\0');
-    for (const char *p = arg; *p; p++) {
-        if (*p == ' ' || *p == '\t' || *p == '"') {
-            need_quote = 1;
-            break;
-        }
-    }
-    if (off + 1 >= cap)
-        return off;
-    if (need_quote && off + 1 < cap)
-        dst[off++] = '"';
-
-    size_t bs = 0;
-    for (const char *p = arg; *p; p++) {
-        if (*p == '\\') {
-            bs++;
-            continue;
-        }
-        if (*p == '"') {
-            for (size_t i = 0; i < bs * 2 + 1 && off + 1 < cap; i++)
-                dst[off++] = '\\';
-            if (off + 1 < cap)
-                dst[off++] = '"';
-        } else {
-            for (size_t i = 0; i < bs && off + 1 < cap; i++)
-                dst[off++] = '\\';
-            if (off + 1 < cap)
-                dst[off++] = *p;
-        }
-        bs = 0;
-    }
-    size_t tail = need_quote ? bs * 2 : bs;
-    for (size_t i = 0; i < tail && off + 1 < cap; i++)
-        dst[off++] = '\\';
-    if (need_quote && off + 1 < cap)
-        dst[off++] = '"';
-    dst[off] = '\0';
-    return off;
-}
-
-/* Build a quoted Windows command line from argv (argv[0] is skipped; the
- * executable is quoted separately), shared by start/run_capture/spawn. */
-static void win_build_cmdline(const char *executable, char *const argv[], char *cmdline, size_t cap)
-{
-    if (cap == 0)
-        return;
-    cmdline[0] = '\0';
-    size_t off = win_quote_arg(cmdline, cap, 0, executable);
-    for (int i = 1; argv && argv[i]; i++) {
-        if (off + 1 < cap)
-            cmdline[off++] = ' ';
-        off = win_quote_arg(cmdline, cap, off, argv[i]);
-    }
-}
-
 /* CreateProcessA needs one contiguous block of NUL-separated "NAME=VALUE"
  * strings terminated by an empty string; build it from the POSIX-style
  * environment array. Caller frees the result. */
@@ -193,7 +133,7 @@ int airy_process_start(const char *executable, char *const argv[], char *const e
     AIRY_MEMSET(&pi, 0, sizeof(pi));
 
     char cmdline[4096];
-    win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
+    airy_win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
 
     BOOL success =
         CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
@@ -324,7 +264,7 @@ int airy_process_run_capture_ex(const char *executable, char *const argv[], char
 
     /* 用 CreateProcess + 匿名管道替代 _popen：命令行不经 cmd.exe 解释，
      * 与 POSIX fork/execvp 的行为对齐，也不存在 shell 注入面。 */
-    win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
+    airy_win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
     sa.nLength = sizeof(SECURITY_ATTRIBUTES);
     sa.lpSecurityDescriptor = NULL;
     sa.bInheritHandle = TRUE;
@@ -386,7 +326,7 @@ int airy_process_spawn(const char *executable, char *const argv[],
     }
 
     char cmdline[4096];
-    win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
+    airy_win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
 
     char *env_block = NULL;
     if (opt && opt->env) {

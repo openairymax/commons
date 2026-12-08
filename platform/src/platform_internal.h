@@ -108,4 +108,8 @@
 
 #include "airy_memory.h"
 
+/* 进程域内部协作：Windows 命令行转义的唯一实现（platform_process_win.c），
+ * 供同域的 start/run_capture/spawn 三处调用点共用。 */
+void airy_win_build_cmdline(const char *executable, char *const argv[], char *cmdline, size_t cap);
+
 #endif /* AIRY_PLATFORM_INTERNAL_H */

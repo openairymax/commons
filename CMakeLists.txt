@@ -9,6 +9,8 @@ set(SOURCES
     platform/src/platform_file.c
     platform/src/platform_sync.c
     platform/src/platform_process.c
+    # Windows 命令行转义（CRT argv 规则）：从进程主文件解出以守住 G24 行数
+    platform/src/platform_process_win.c
     # 匿名管道原语域（0.1.19 §224: 从进程域解出，G24 文件长度收敛）
     platform/src/platform_pipe.c
     # 子进程沙箱（seccomp / seatbelt）（2026-09 §203 B2）
