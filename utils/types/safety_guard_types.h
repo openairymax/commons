@@ -66,6 +66,10 @@ typedef struct {
     uint32_t flags;
 } safety_event_t;
 
+/* event->flags 位：上游策略引擎已完成授权（O-35）。默认权限守卫只在该位
+ * 置位且主体/动作齐备时放行；未显式授权一律拒绝。 */
+#define SAFETY_EVENT_FLAG_AUTHORIZED (1u << 0)
+
 typedef struct {
     safety_decision_t decision;
     char reason[256];
