@@ -354,6 +354,61 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
     return 0;
 }
 
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count, int default_allow)
+{
+#if defined(AIRY_HAVE_SECCOMP) && AIRY_SANDBOX_AUDIT_ARCH
+    if ((!rules && count > 0) || count > AIRY_SECCOMP_RULES_MAX)
+        return -1;
+
+    /* 指令上限：架构校验 3 + 载入 nr 1 + 每条规则 2（跳转/裁决）+ 终裁 1 */
+    size_t cap = 4 + count * 2 + 1;
+    struct sock_filter *filter = (struct sock_filter *)AIRY_MALLOC(cap * sizeof(*filter));
+    if (!filter)
+        return -1;
+
+    const size_t off_arch = offsetof(struct seccomp_data, arch);
+    const size_t off_nr = offsetof(struct seccomp_data, nr);
+    const unsigned int errno_rc = SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA);
+    const unsigned int hit_rc = default_allow ? errno_rc : SECCOMP_RET_ALLOW;
+    size_t n = 0;
+
+    filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_LD | BPF_W | BPF_ABS, off_arch);
+    filter[n++] = AIRY_SANDBOX_BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AIRY_SANDBOX_AUDIT_ARCH, 1, 0);
+    filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+    filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_LD | BPF_W | BPF_ABS, off_nr);
+
+    /* 与默认裁决同向的规则不产生指令：过滤器按实际下发条数定尺。 */
+    for (size_t i = 0; i < count; i++) {
+        if ((rules[i].allow != 0) == (default_allow != 0))
+            continue;
+        filter[n++] = AIRY_SANDBOX_BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, rules[i].syscall_nr, 0, 1);
+        filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, hit_rc);
+    }
+    filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K,
+                                        default_allow ? SECCOMP_RET_ALLOW : errno_rc);
+
+    int rc = -1;
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0) {
+        struct sock_fprog prog;
+        prog.len = (unsigned short)n;
+        prog.filter = filter;
+        rc = prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
+    }
+    AIRY_FREE(filter);
+    return rc;
+#elif defined(AIRY_HAVE_SECCOMP)
+    (void)rules;
+    (void)count;
+    (void)default_allow;
+    return 0; /* 未知架构：无 arch 校验的过滤器不可靠，不安装 */
+#else
+    (void)rules;
+    (void)count;
+    (void)default_allow;
+    return -1; /* 无 linux/filter.h：fail-closed，调用方须感知未安装 */
+#endif
+}
+
 #else /* !__linux__ */
 
 void airy_native_sandbox_init(airy_native_sandbox_t *sb)
@@ -373,6 +428,14 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
 {
     (void)sb;
     return 0; /* macOS/Windows：进程隔离由平台原生机制承担 */
+}
+
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count, int default_allow)
+{
+    (void)rules;
+    (void)count;
+    (void)default_allow;
+    return 0; /* 非 Linux：无 seccomp，隔离由平台原生机制承担 */
 }
 
 #endif /* __linux__ */

@@ -24,6 +24,8 @@
 #ifndef AIRY_RT_PLATFORM_SANDBOX_H
 #define AIRY_RT_PLATFORM_SANDBOX_H
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -68,6 +70,34 @@ int airy_native_sandbox_landlock_available(void);
  * @note Thread-safe: N/A（仅 fork 子进程单线程上下文调用）
  */
 int airy_native_sandbox_apply(const airy_native_sandbox_t *sb);
+
+/**
+ * @brief 调用方自备的 seccomp 规则（策略在调用方，机制在本层）。
+ */
+#define AIRY_SECCOMP_RULES_MAX 256u
+
+typedef struct airy_seccomp_rule {
+    unsigned int syscall_nr; /* __NR_* 系统调用号 */
+    int allow;               /* 1 = 允许；0 = 拒绝（EPERM） */
+} airy_seccomp_rule_t;
+
+/**
+ * @brief 按调用方规则集安装 seccomp BPF 过滤器（仅 Linux 生效）。
+ *
+ * 过滤器先做架构校验（非本架构 kill），再按 default_allow 裁决：
+ * default_allow=1 时命中 allow=0 的规则返回 EPERM，其余放行；
+ * default_allow=0 时命中 allow=1 的规则放行，其余返回 EPERM。
+ * 与默认裁决同向的规则不下发指令（内核过滤器按最坏情况定尺）。
+ *
+ * @param rules [in] 规则数组（可 NULL，仅当 count=0）
+ * @param count [in] 规则条数（上限 AIRY_SECCOMP_RULES_MAX）
+ * @param default_allow [in] 未命中规则的裁决：1 = 放行，0 = 拒绝
+ * @return 0 = 已安装或本平台无 seccomp 层；非 0 = 安装失败（fail-closed，
+ *         调用方须据此拒绝继续执行，不得当作已启用）
+ * @note Thread-safe: N/A（安装后对当前进程不可逆）
+ * @note 非 Linux：返回 0（进程隔离由平台原生机制承担）
+ */
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count, int default_allow);
 
 #ifdef __cplusplus
 }
