@@ -529,28 +529,28 @@ AIRY_API char *um_export_json(void)
     }
     size_t pos = 0;
 
-    pos += snprintf(buf + pos, buf_size - pos, "{\"service\":\"%s\",\"modules\":{",
-                    g_um.config.service_name);
+    pos = safe_fmt_append(buf, buf_size, pos, "{\"service\":\"%s\",\"modules\":{",
+                          g_um.config.service_name);
 
     for (uint32_t m = 0; m < g_um.module_count; m++) {
         um_module_metrics_t *mod = &g_um.modules[m];
         if (m > 0)
-            pos += snprintf(buf + pos, buf_size - pos, ",");
-        pos += snprintf(buf + pos, buf_size - pos, "\"%s\":{", mod->module_name);
+            pos = safe_fmt_append(buf, buf_size, pos, ",");
+        pos = safe_fmt_append(buf, buf_size, pos, "\"%s\":{", mod->module_name);
 
         for (uint32_t i = 0; i < mod->metric_count; i++) {
             um_metric_entry_t *entry = &mod->metrics[i];
             if (i > 0)
-                pos += snprintf(buf + pos, buf_size - pos, ",");
-            pos += snprintf(buf + pos, buf_size - pos,
-                            "\"%s\":{\"type\":\"%s\",\"value\":%.17g,\"count\":%llu}", entry->name,
-                            metric_type_string(entry->type), entry->value,
-                            (unsigned long long)entry->count);
+                pos = safe_fmt_append(buf, buf_size, pos, ",");
+            pos = safe_fmt_append(buf, buf_size, pos,
+                                  "\"%s\":{\"type\":\"%s\",\"value\":%.17g,\"count\":%llu}",
+                                  entry->name, metric_type_string(entry->type), entry->value,
+                                  (unsigned long long)entry->count);
         }
-        pos += snprintf(buf + pos, buf_size - pos, "}");
+        pos = safe_fmt_append(buf, buf_size, pos, "}");
     }
 
-    pos += snprintf(buf + pos, buf_size - pos, "}}");
+    pos = safe_fmt_append(buf, buf_size, pos, "}}");
 
     g_um.stats.total_exports++;
     airy_mtx_unlock(&g_um.mutex);

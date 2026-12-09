@@ -57,18 +57,6 @@ static void cap_seal(char *output, size_t output_size, size_t off)
 
 #if AIRY_PLATFORM_WINDOWS
 
-/* Build a quoted Windows command line from argv (argv[0] is skipped; the
- * executable is quoted separately), shared by start/run_capture/spawn. */
-static void win_build_cmdline(const char *executable, char *const argv[], char *cmdline, size_t cap)
-{
-    snprintf(cmdline, cap, "\"%s\"", executable);
-    for (int i = 1; argv && argv[i]; i++) {
-        size_t remaining = cap - strlen(cmdline);
-        if (remaining > 0)
-            snprintf(cmdline + strlen(cmdline), remaining, " \"%s\"", argv[i]);
-    }
-}
-
 /* CreateProcessA needs one contiguous block of NUL-separated "NAME=VALUE"
  * strings terminated by an empty string; build it from the POSIX-style
  * environment array. Caller frees the result. */
@@ -145,7 +133,7 @@ int airy_process_start(const char *executable, char *const argv[], char *const e
     AIRY_MEMSET(&pi, 0, sizeof(pi));
 
     char cmdline[4096];
-    win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
+    airy_win_build_argv(executable, argv, cmdline, sizeof(cmdline));
 
     BOOL success =
         CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
@@ -276,7 +264,7 @@ int airy_process_run_capture_ex(const char *executable, char *const argv[], char
 
     /* 用 CreateProcess + 匿名管道替代 _popen：命令行不经 cmd.exe 解释，
      * 与 POSIX fork/execvp 的行为对齐，也不存在 shell 注入面。 */
-    win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
+    airy_win_build_argv(executable, argv, cmdline, sizeof(cmdline));
     sa.nLength = sizeof(SECURITY_ATTRIBUTES);
     sa.lpSecurityDescriptor = NULL;
     sa.bInheritHandle = TRUE;
@@ -338,7 +326,7 @@ int airy_process_spawn(const char *executable, char *const argv[],
     }
 
     char cmdline[4096];
-    win_build_cmdline(executable, argv, cmdline, sizeof(cmdline));
+    airy_win_build_argv(executable, argv, cmdline, sizeof(cmdline));
 
     char *env_block = NULL;
     if (opt && opt->env) {
@@ -448,6 +436,11 @@ static void exec_fail_diag(void)
 static void spawn_child(const char *executable, char *const argv[], const airy_process_opt_t *opt,
                         int in_pipe[2], int out_pipe[2], int err_pipe[2])
 {
+    /* O-110：子进程自建进程组，超时/取消时父进程可对整组发信号，
+     * 避免工具派生的孙进程在父进程退出后成为孤儿并继续占用资源。
+     * 失败不致命（可能已被 setpgid 或处于受限环境），继续 exec。 */
+    (void)setpgid(0, 0);
+
     if (opt && opt->working_dir && chdir(opt->working_dir) != 0)
         _exit(126);
 
@@ -534,10 +527,13 @@ int airy_process_wait(airy_process_info_t *proc, uint32_t timeout_ms, int *exit_
                 result = 0;
                 break;
             }
+            /* 以 10ms 分片睡眠：整段睡满会在子进程提前退出时把调用方
+             * 拖到超时上限，短命令的等待延迟与后台进程的及时收割都受损。 */
             uint64_t remain_ms = deadline_ms - now_ms;
+            uint64_t slice_ms = remain_ms < 10 ? remain_ms : 10;
             struct timespec ts;
-            ts.tv_sec = (time_t)(remain_ms / 1000);
-            ts.tv_nsec = (long)((remain_ms % 1000) * 1000000);
+            ts.tv_sec = (time_t)(slice_ms / 1000);
+            ts.tv_nsec = (long)((slice_ms % 1000) * 1000000);
             nanosleep(&ts, NULL);
         }
 

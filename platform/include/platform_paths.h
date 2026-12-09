@@ -174,6 +174,14 @@ const char *airy_runtime_dir_socket(const char *name);
 
 const char *airy_log_dir(void);
 
+/**
+ * @brief 当前进程可执行文件名（不含目录，解析失败返回空串）。
+ *
+ * 0.1.21 P0-1：守护默认日志文件名取它（`<exe>.log`），避免所有进程
+ * 共用一个日志文件相互覆盖。
+ */
+const char *airy_exe_name(void);
+
 const char *airy_config_dir(void);
 
 const char *airy_data_dir(void);

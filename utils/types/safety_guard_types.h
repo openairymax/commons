@@ -55,6 +55,15 @@ typedef enum {
     SAFETY_SEVERITY_FATAL
 } safety_severity_t;
 
+/* safety_event_t.flags 位定义。
+ * RATE_LIMITED / RESOURCE_EXHAUSTED 仅为调用方自述状态，默认检查不再据此
+ * 放行或拒绝；限流与资源上限始终以服务端配额/配置为准（O-36）。
+ * AUTHORIZED 为显式授权位：仅当上游策略引擎完成授权判定后置位，默认权限
+ * 守卫缺此位一律拒绝（O-35，最小权限）。 */
+#define SAFETY_EVENT_FLAG_RATE_LIMITED       (1u << 0)
+#define SAFETY_EVENT_FLAG_RESOURCE_EXHAUSTED (1u << 1)
+#define SAFETY_EVENT_FLAG_AUTHORIZED         (1u << 2)
+
 typedef struct {
     safety_event_type_t type;
     char subject[SAFETY_MAX_SUBJECT_LEN];
@@ -65,10 +74,6 @@ typedef struct {
     uint64_t timestamp;
     uint32_t flags;
 } safety_event_t;
-
-/* event->flags 位：上游策略引擎已完成授权（O-35）。默认权限守卫只在该位
- * 置位且主体/动作齐备时放行；未显式授权一律拒绝。 */
-#define SAFETY_EVENT_FLAG_AUTHORIZED (1u << 0)
 
 typedef struct {
     safety_decision_t decision;

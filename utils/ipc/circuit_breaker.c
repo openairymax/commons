@@ -51,11 +51,13 @@ typedef struct circuit_breaker_s {
     uint32_t window_calls;
     bool destroying;
     struct cb_manager_s *manager;
+    struct circuit_breaker_s *retired_next; /* 已 cb_destroy、延后到 manager 销毁时回收 */
     airy_mtx_t mutex;
 } cb_internal_t;
 
 typedef struct cb_manager_s {
     cb_internal_t *breakers[CB_MAX_BREAKERS];
+    cb_internal_t *retired; /* cb_destroy 摘下的对象链表：保活到 manager 销毁 */
     uint32_t breaker_count;
     cb_callback_entry_t callbacks[CB_MAX_CALLBACKS];
     uint32_t callback_count;
@@ -243,17 +245,36 @@ AIRY_API void cb_manager_destroy(cb_manager_t manager)
         return;
 
     cb_manager_internal_t *mgr = (cb_manager_internal_t *)manager;
+    cb_internal_t *retired;
 
+    /* 与在途操作串行：先持各 breaker 的锁置销毁位，再销毁互斥锁/释放。
+     * manager 销毁是最终静默点，调用方须保证此后不再发起新请求。 */
     airy_mtx_lock(&mgr->mutex);
     for (uint32_t i = 0; i < mgr->breaker_count; i++) {
-        if (mgr->breakers[i]) {
-            mgr->breakers[i]->destroying = true;
-            airy_mtx_destroy(&mgr->breakers[i]->mutex);
-            AIRY_FREE(mgr->breakers[i]);
-        }
+        cb_internal_t *b = mgr->breakers[i];
+        if (!b)
+            continue;
+        airy_mtx_lock(&b->mutex);
+        b->destroying = true;
+        airy_mtx_unlock(&b->mutex);
+        airy_mtx_destroy(&b->mutex);
+        AIRY_FREE(b);
+        mgr->breakers[i] = NULL;
     }
     mgr->breaker_count = 0;
+    retired = mgr->retired;
+    mgr->retired = NULL;
     airy_mtx_unlock(&mgr->mutex);
+
+    while (retired) {
+        cb_internal_t *next = retired->retired_next;
+        airy_mtx_lock(&retired->mutex);
+        retired->destroying = true;
+        airy_mtx_unlock(&retired->mutex);
+        airy_mtx_destroy(&retired->mutex);
+        AIRY_FREE(retired);
+        retired = next;
+    }
 
     airy_mtx_destroy(&mgr->mutex);
     AIRY_FREE(mgr);
@@ -336,30 +357,43 @@ AIRY_API void cb_destroy(circuit_breaker_t breaker)
 
     if (cb->manager) {
         cb_manager_internal_t *mgr = cb->manager;
+        bool removed = false;
 
+        /* 同一把 mgr->mutex 保护「摘链 + 置销毁位 + 挂入 retired」。
+         * 不在此处释放对象：并发 cb_allow_request/cb_record_* 可能已经拿到
+         * 指针并在等待 cb->mutex，立即销毁互斥锁/释放内存会造成 UAF。
+         * retired 对象保活到 cb_manager_destroy（最终静默点）再统一回收。 */
         airy_mtx_lock(&mgr->mutex);
         for (uint32_t i = 0; i < mgr->breaker_count; i++) {
             if (mgr->breakers[i] == cb) {
-
                 for (uint32_t j = i; j < mgr->breaker_count - 1; j++) {
                     mgr->breakers[j] = mgr->breakers[j + 1];
                 }
                 mgr->breaker_count--;
                 mgr->breakers[mgr->breaker_count] = NULL;
+                removed = true;
                 break;
             }
         }
+        airy_mtx_lock(&cb->mutex);
+        if (removed && !cb->destroying) {
+            cb->destroying = true;
+            cb->retired_next = mgr->retired;
+            mgr->retired = cb;
+        }
+        airy_mtx_unlock(&cb->mutex);
         airy_mtx_unlock(&mgr->mutex);
+    } else {
+        airy_mtx_lock(&cb->mutex);
+        cb->destroying = true;
+        airy_mtx_unlock(&cb->mutex);
+        AIRY_LOG_INFO("Circuit breaker '%s' destroyed", cb->name);
+        airy_mtx_destroy(&cb->mutex);
+        AIRY_FREE(cb);
+        return;
     }
 
-    airy_mtx_lock(&cb->mutex);
-    cb->destroying = true;
-    airy_mtx_unlock(&cb->mutex);
-
     AIRY_LOG_INFO("Circuit breaker '%s' destroyed", cb->name);
-
-    airy_mtx_destroy(&cb->mutex);
-    AIRY_FREE(cb);
 }
 
 AIRY_API bool cb_allow_request(circuit_breaker_t breaker)

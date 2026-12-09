@@ -406,6 +406,8 @@ AIRY_API int am_evaluate(const char *metric_name, double value)
 {
     if (!metric_name)
         return 0;
+    if (!g_am.initialized)
+        am_init(NULL);
 
     airy_mtx_lock(&g_am.mutex);
 
@@ -465,6 +467,8 @@ AIRY_API int am_record_metric(const char *metric_name, double value)
 {
     if (!metric_name)
         return AIRY_ERR_INVALID_PARAM;
+    if (!g_am.initialized)
+        am_init(NULL);
 
     airy_mtx_lock(&g_am.mutex);
 
@@ -478,6 +482,8 @@ AIRY_API int am_record_metric(const char *metric_name, double value)
             else
                 g_am.metric_history[i].head = (g_am.metric_history[i].head + 1) % 8;
             airy_mtx_unlock(&g_am.mutex);
+            /* 指标更新即触发一次规则评估，避免评估函数无人调用。 */
+            am_evaluate(metric_name, value);
             return 0;
         }
     }
@@ -496,6 +502,7 @@ AIRY_API int am_record_metric(const char *metric_name, double value)
     }
 
     airy_mtx_unlock(&g_am.mutex);
+    am_evaluate(metric_name, value);
     return 0;
 }
 
@@ -540,6 +547,9 @@ static bool evaluate_trend(const char *metric_name, am_comparison_t op, double t
 
 AIRY_API int am_evaluate_all(void)
 {
+    if (!g_am.initialized)
+        am_init(NULL);
+
     airy_mtx_lock(&g_am.mutex);
 
     int total_triggered = 0;

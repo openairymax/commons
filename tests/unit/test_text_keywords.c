@@ -50,7 +50,7 @@ static int test_ascii_entities(void)
 static int test_cjk_sentence(void)
 {
     char *kw[16];
-    size_t n = airy_text_keywords("在285H目标机上安装 tree，并验证版本。", kw, 16);
+    size_t n = airy_text_keywords("在amd64目标机上安装 tree，并验证版本。", kw, 16);
 
     TEST_ASSERT(n > 0, "中文句应切出词项");
     TEST_ASSERT(kw_has(kw, n, "tree"), "英文实体应保留");
@@ -59,7 +59,7 @@ static int test_cjk_sentence(void)
 
     bool digit = false;
     for (size_t i = 0; i < n; i++) {
-        if (kw[i] && strstr(kw[i], "285h"))
+        if (kw[i] && strstr(kw[i], "amd64"))
             digit = true;
     }
     TEST_ASSERT(digit, "数字与字母构成的词项应保留");

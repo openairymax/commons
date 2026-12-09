@@ -21,6 +21,7 @@
 #ifdef __linux__
 #include <fcntl.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -69,6 +70,47 @@ static int test_sandbox_noop(void)
                 "disabled sandbox apply must be a no-op");
     return 0;
 }
+
+/* 规则数超上限（>1000，受 BPF 指令数约束）必须在安装前拒绝，
+ * 避免装到一半的过滤器；无 seccomp 头文件与非 Linux 平台同样显式
+ * 返回非 0，调用方可感知不可用。 */
+static int test_seccomp_guard(void)
+{
+    TEST_ASSERT(airy_seccomp_install(NULL, 1001, 1) != 0,
+                "oversized rule set must be rejected");
+    return 0;
+}
+
+#ifdef __linux__
+/* seccomp 真实安装回归（0.1.21 focal GCC 9 事故）：构建期能力探测失败时
+ * airy_seccomp_install 被静默编成恒返回 -1 的桩，而旧用例把 apply 失败一律
+ * 当 SKIP，CI 因此长期绿、发布 e2e 却因安全穹顶 fail-closed 拒绝启动。
+ * 此用例对「编译期丢失」硬失败：子进程装一条 getppid 拒绝规则并验证 EPERM。 */
+static int test_seccomp_real_install(void)
+{
+    pid_t pid = fork();
+    if (pid < 0)
+        return 1;
+    if (pid == 0) {
+        airy_seccomp_rule_t rule = {(unsigned int)SYS_getppid, 0};
+        if (airy_seccomp_install(&rule, 1, 1) != 0)
+            _exit(125); /* 构建期未编入或运行环境拒绝安装 */
+        errno = 0;
+        long rc = syscall(SYS_getppid);
+        if (rc != -1 || errno != EPERM)
+            _exit(126); /* 过滤器已装但规则未生效 */
+        _exit(0);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0)
+        return 1;
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    TEST_ASSERT(code != 125,
+                "seccomp BPF must be compiled in (build/CI capability loss)");
+    TEST_ASSERT(code == 0, "deny rule must return EPERM");
+    return 0;
+}
+#endif
 
 static int test_sandbox_null(void)
 {
@@ -215,6 +257,12 @@ static int test_sandbox_deny_network(void)
 
 #else /* !__linux__ */
 
+static int test_seccomp_real_install(void)
+{
+    printf("SKIP: seccomp install (non-Linux)\n");
+    return 0;
+}
+
 static int test_sandbox_enabled_exec(void)
 {
     printf("SKIP: enabled exec (non-Linux)\n");
@@ -243,6 +291,8 @@ int main(void)
 
     TEST_RUN(test_sandbox_init);
     TEST_RUN(test_sandbox_noop);
+    TEST_RUN(test_seccomp_guard);
+    TEST_RUN(test_seccomp_real_install);
     TEST_RUN(test_sandbox_null);
     TEST_RUN(test_sandbox_enabled_exec);
     TEST_RUN(test_sandbox_write_restriction);

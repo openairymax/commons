@@ -12,6 +12,7 @@
  */
 
 #include "logging_internal.h"
+#include "platform.h"
 
 static AIRY_THREAD_LOCAL char g_tls_trace_id[128] = {0};
 static AIRY_THREAD_LOCAL char g_tls_span_id[64] = {0};
@@ -27,6 +28,10 @@ static const log_level_t DEFAULT_LOG_LEVEL = LOG_LEVEL_INFO;
 static const log_format_t DEFAULT_LOG_FORMAT = LOG_FORMAT_TEXT;
 
 static logging_state_t g_logging_state = {.initialized = false, .module_level_count = 0};
+
+/* 0.1.21 P0-1：默认日志路径必须活到进程结束（log_config_t.file_path
+ * 只保存指针，不拷贝内容）。 */
+static char g_default_log_path[AIRY_PATH_MAX];
 
 /* ==================== Internal accessors ==================== */
 
@@ -172,6 +177,20 @@ int log_init(const log_config_t *manager)
         g_logging_state.manager.format = DEFAULT_LOG_FORMAT;
         g_logging_state.manager.async_mode = false;
         g_logging_state.manager.enable_statistics = false;
+        /* 0.1.21 P0-1：默认配置也要有主日志文件。旧实现只开控制台，落盘
+         * 完全依赖 supervisor 把 stdout 重定向成 <daemon>.out；直接启动
+         * 或 supervisor 未接管时，用户设的 AIRY_LOG_DIR 形同虚设。文件名
+         * 取进程名，避免多守护共写一份。 */
+        const char *log_dir = airy_log_dir();
+        const char *exe = airy_exe_name();
+        if (log_dir && log_dir[0] && exe && exe[0] && airy_mkdir_p(log_dir) == 0) {
+            snprintf(g_default_log_path, sizeof(g_default_log_path), "%s/%s.log", log_dir,
+                     exe);
+            g_logging_state.manager.outputs |= 1 << LOG_OUTPUT_FILE;
+            g_logging_state.manager.file_path = g_default_log_path;
+            g_logging_state.manager.max_file_size = 10u * 1024u * 1024u;
+            g_logging_state.manager.max_backup_count = 5;
+        }
     }
 
     {

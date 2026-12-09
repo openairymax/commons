@@ -16,9 +16,15 @@
 #if defined(_WIN32)
 #define PLATFORM_STAT_STRUCT struct _stat
 #define PLATFORM_STAT(p, st) _stat((p), (st))
+/* Windows 无 lstat；_stat 不跟随 reparse point 的语义差异在删除场景可接受，
+ * 且 remove() 删除的是链接本身。 */
+#define PLATFORM_LSTAT(p, st) _stat((p), (st))
 #else
 #define PLATFORM_STAT_STRUCT struct stat
 #define PLATFORM_STAT(p, st) stat((p), (st))
+/* 目录树删除必须用 lstat：stat 会跟随软链，把链外目录当作本树子树递归
+ * 删除，造成越界删除。 */
+#define PLATFORM_LSTAT(p, st) lstat((p), (st))
 #endif
 
 /* ==================== AIRY_HOME path system ====================
@@ -73,12 +79,29 @@ static void paths_resolve_run(void)
         g_run_dir[--n] = '\0';
 }
 
+/* 日志目录与运行时目录同构：显式非空 AIRY_LOG_DIR 即权威（部署方常把
+ * 日志放到独立卷或采集目录），未设置（或空串）时回落到安装根派生。
+ * 旧实现无条件用 AIRY_HOME 派生值覆盖，用户导出的 AIRY_LOG_DIR 被
+ * setenv 反写丢弃，C 守护落盘位置与启动器/监督者读取根分裂。 */
+static void paths_resolve_log(void)
+{
+    const char *log_env = getenv("AIRY_LOG_DIR");
+    if (!log_env || log_env[0] == '\0') {
+        paths_resolve_one(AIRY_HOME_SUBDIR_LOG, g_log_dir, sizeof(g_log_dir));
+        return;
+    }
+    snprintf(g_log_dir, sizeof(g_log_dir), "%s", log_env);
+    size_t n = strlen(g_log_dir);
+    while (n > 1 && (g_log_dir[n - 1] == '/' || g_log_dir[n - 1] == '\\'))
+        g_log_dir[--n] = '\0';
+}
+
 static void paths_resolve_all(void)
 {
     paths_resolve_one(AIRY_HOME_SUBDIR_BIN, g_bin_dir, sizeof(g_bin_dir));
     paths_resolve_one(AIRY_HOME_SUBDIR_LIB, g_lib_dir, sizeof(g_lib_dir));
     paths_resolve_run();
-    paths_resolve_one(AIRY_HOME_SUBDIR_LOG, g_log_dir, sizeof(g_log_dir));
+    paths_resolve_log();
     paths_resolve_one(AIRY_HOME_SUBDIR_CONFIG, g_cfg_dir, sizeof(g_cfg_dir));
     paths_resolve_one(AIRY_HOME_SUBDIR_DATA, g_data_dir, sizeof(g_data_dir));
     paths_resolve_one(AIRY_HOME_SUBDIR_TMP, g_tmp_dir, sizeof(g_tmp_dir));
@@ -86,19 +109,38 @@ static void paths_resolve_all(void)
     paths_resolve_one(AIRY_HOME_SUBDIR_WORKSPACE, g_workspace_dir, sizeof(g_workspace_dir));
 }
 
+/* 当前可执行文件绝对路径（用于自目录定位与默认日志文件名）。
+ * 返回 1=成功，0=失败。 */
+static int paths_self_exe(char *out, size_t out_size)
+{
+#if defined(_WIN32) || defined(_WIN64)
+    DWORD n = GetModuleFileNameA(NULL, out, (DWORD)out_size);
+    if (n == 0 || n >= out_size)
+        return 0;
+    return 1;
+#elif defined(__APPLE__)
+    uint32_t size = (uint32_t)out_size;
+    return (_NSGetExecutablePath(out, &size) == 0) ? 1 : 0;
+#else
+    ssize_t n = readlink("/proc/self/exe", out, out_size - 1);
+    if (n <= 0 || (size_t)n >= out_size - 1)
+        return 0;
+    out[n] = '\0';
+    return 1;
+#endif
+}
+
+static char *paths_last_sep(char *s);
+
 /* 当前可执行文件所在目录（用于定位安装根 install.env：安装布局为
  * $AIRY_HOME/bin/<bin> 与 $AIRY_HOME/config/install.env 同级上溯）。
  * 返回 1=成功（out 填充目录，不含尾斜杠），0=失败。 */
 static int paths_self_dir(char *out, size_t out_size)
 {
-#if defined(_WIN32) || defined(_WIN64)
     char exe[AIRY_PATH_MAX];
-    DWORD n = GetModuleFileNameA(NULL, exe, (DWORD)sizeof(exe));
-    if (n == 0 || n >= sizeof(exe))
+    if (!paths_self_exe(exe, sizeof(exe)))
         return 0;
-    char *slash = strrchr(exe, '\\');
-    if (!slash)
-        slash = strrchr(exe, '/');
+    char *slash = paths_last_sep(exe);
     if (!slash)
         return 0;
     size_t dlen = (size_t)(slash - exe);
@@ -107,30 +149,6 @@ static int paths_self_dir(char *out, size_t out_size)
     __builtin_memcpy(out, exe, dlen);
     out[dlen] = '\0';
     return 1;
-#elif defined(__APPLE__)
-    uint32_t size = (uint32_t)out_size;
-    if (_NSGetExecutablePath(out, &size) != 0)
-        return 0;
-    char *slash = strrchr(out, '/');
-    if (!slash)
-        return 0;
-    *slash = '\0';
-    return 1;
-#else
-    char link[AIRY_PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", link, sizeof(link) - 1);
-    if (n <= 0)
-        return 0;
-    link[n] = '\0';
-    char *slash = strrchr(link, '/');
-    if (!slash)
-        return 0;
-    *slash = '\0';
-    if (link[0] == '\0' || strlen(link) >= out_size)
-        return 0;
-    snprintf(out, out_size, "%s", link);
-    return 1;
-#endif
 }
 
 /* 读取单个 install.env 文件的 AIRY_HOME= 行（去引号/换行）。 */
@@ -338,6 +356,23 @@ const char *airy_log_dir(void)
     return g_log_dir;
 }
 
+/* 当前进程可执行文件名（不含目录），供日志/审计等默认命名使用。
+ * 解析失败返回空串（调用方据此跳过按进程名命名的落盘）。 */
+const char *airy_exe_name(void)
+{
+    static char s_name[AIRY_PATH_MAX];
+    char exe[AIRY_PATH_MAX];
+
+    paths_ensure_resolved();
+    if (!paths_self_exe(exe, sizeof(exe))) {
+        s_name[0] = '\0';
+        return s_name;
+    }
+    char *base = paths_last_sep(exe);
+    snprintf(s_name, sizeof(s_name), "%s", base ? base + 1 : exe);
+    return s_name;
+}
+
 const char *airy_config_dir(void)
 {
     paths_ensure_resolved();
@@ -458,7 +493,7 @@ static int paths_rm_entry(const char *path, const char *name)
     char child[AIRY_PATH_MAX];
     snprintf(child, sizeof(child), "%s/%s", path, name);
     PLATFORM_STAT_STRUCT cst;
-    if (PLATFORM_STAT(child, &cst) != 0)
+    if (PLATFORM_LSTAT(child, &cst) != 0)
         return 0;
     if (S_ISDIR(cst.st_mode))
         return paths_rm_rf(child);
@@ -470,7 +505,7 @@ static int paths_rm_rf(const char *path)
     if (!path || !path[0])
         return -1;
     PLATFORM_STAT_STRUCT st;
-    if (PLATFORM_STAT(path, &st) != 0)
+    if (PLATFORM_LSTAT(path, &st) != 0)
         return 0; /* not exists → idempotent */
     if (!S_ISDIR(st.st_mode))
         return (remove(path) == 0) ? 0 : -1;

@@ -143,6 +143,22 @@ static int check_export(const char *want_run)
     return 0;
 }
 
+/* 进程名契约：日志/审计按进程名默认命名，只有解析失败才允许空串；
+ * 成功时必须是不含目录分隔符的纯名字（调用方直接拼进文件名）。 */
+static int check_exe_name(void)
+{
+    const char *name = airy_exe_name();
+    if (!name || name[0] == '\0') {
+        fprintf(stderr, "✗FAIL: exe name is empty\n");
+        return 1;
+    }
+    if (strchr(name, '/') || strchr(name, '\\')) {
+        fprintf(stderr, "✗FAIL: exe name contains separator: '%s'\n", name);
+        return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     const char *home = getenv("AIRY_HOME");
@@ -165,6 +181,8 @@ int main(void)
     printf("===========================================\n");
 
     if (check_basic_paths(home, want_run))
+        return 1;
+    if (check_exe_name())
         return 1;
     if (check_user_home())
         return 1;

@@ -76,18 +76,9 @@ void airy_log_write(int level, const char *file, int line, const char *fmt, ...)
     va_end(args);
 }
 
-#if defined(__GNUC__) || defined(__clang__)
-static void __attribute__((constructor)) log_mod_ctor(void)
-{
-    ensure_log_initialized();
-}
-#endif
-
-#if defined(_MSC_VER)
-#pragma section(".CRT$XCU", read)
-static void __cdecl log_mod_ctor(void)
-{
-    ensure_log_initialized();
-}
-__declspec(allocate(".CRT$XCU")) void(__cdecl *log_mod_ctor_ptr)(void) = log_mod_ctor;
-#endif
+/* 0.1.21 P0-1 回归：曾用 __attribute__((constructor)) 在库加载时调用
+ * ensure_log_initialized()，而 log_init(NULL) 会经 airy_log_dir() 解析
+ * AIRY_HOME/AIRY_LOG_DIR 并 mkdir。构造器早于 main 运行，测试在 main 中
+ * 用 setenv 做的 fixture 隔离因此全部失效（路径被固化为宿主 ~/.airymaxrt），
+ * 造成守护类用例在开发机成批假失败。改为首条日志惰性初始化：
+ * airy_log_write() 自身已调用 ensure_log_initialized()，落盘时机不变。 */

@@ -24,6 +24,7 @@
 
 #include "platform_sandbox.h"
 #include "platform_internal.h"
+#include "logging_compat.h"
 
 #if defined(__linux__)
 
@@ -32,6 +33,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -43,14 +45,53 @@
 #include <linux/landlock.h>
 #define AIRY_HAVE_LANDLOCK 1
 #endif
-#if __has_include(<linux/filter.h>) && __has_include(<linux/seccomp.h>) && \
-    __has_include(<linux/audit.h>) && __has_include(<sys/prctl.h>)
+#endif /* __has_include */
+
+/* O-111：Landlock UAPI 自备。focal/buster 的 linux-libc-dev 早于 5.13，
+ * 无 <linux/landlock.h>；此前的 __has_include 门控会让整个 Landlock 层
+ * 静默退化成 return -1 桩（与 seccomp 同类事故）。UAPI 自 5.13 起稳定，
+ * 头文件缺失时以等价常量/结构自备，实现始终参与编译；是否真正生效由
+ * 运行期 ABI 探测决定（<5.13 内核 fail-closed）。 */
+#ifndef AIRY_HAVE_LANDLOCK
+#define AIRY_HAVE_LANDLOCK 1
+#define LANDLOCK_CREATE_RULESET_VERSION 1
+#define LANDLOCK_RULE_PATH_BENEATH 1
+#define LANDLOCK_ACCESS_FS_EXECUTE (1ULL << 0)
+#define LANDLOCK_ACCESS_FS_WRITE_FILE (1ULL << 1)
+#define LANDLOCK_ACCESS_FS_READ_FILE (1ULL << 2)
+#define LANDLOCK_ACCESS_FS_READ_DIR (1ULL << 3)
+#define LANDLOCK_ACCESS_FS_REMOVE_DIR (1ULL << 4)
+#define LANDLOCK_ACCESS_FS_REMOVE_FILE (1ULL << 5)
+#define LANDLOCK_ACCESS_FS_MAKE_CHAR (1ULL << 6)
+#define LANDLOCK_ACCESS_FS_MAKE_DIR (1ULL << 7)
+#define LANDLOCK_ACCESS_FS_MAKE_REG (1ULL << 8)
+#define LANDLOCK_ACCESS_FS_MAKE_SOCK (1ULL << 9)
+#define LANDLOCK_ACCESS_FS_MAKE_FIFO (1ULL << 10)
+#define LANDLOCK_ACCESS_FS_MAKE_BLOCK (1ULL << 11)
+#define LANDLOCK_ACCESS_FS_MAKE_SYM (1ULL << 12)
+#define LANDLOCK_ACCESS_FS_REFER (1ULL << 13)
+#define LANDLOCK_ACCESS_FS_TRUNCATE (1ULL << 14)
+struct landlock_ruleset_attr {
+    uint64_t handled_access_fs;
+};
+struct landlock_path_beneath_attr {
+    uint64_t allowed_access;
+    int32_t parent_fd;
+} __attribute__((packed));
+#endif /* !AIRY_HAVE_LANDLOCK */
+
+/* seccomp BPF 是 Linux 构建的硬依赖：linux-libc-dev 与 libc6-dev 必然
+ * 提供 linux/filter.h、linux/seccomp.h、linux/audit.h 与 sys/prctl.h。
+ * 此处不做 `__has_include` 门控：发布构建跑在 focal GCC 9.4 上，该
+ * 工具链实测对 `__has_include(<linux/audit.h>)`、`<linux/seccomp.h>`、
+ * `<linux/filter.h>` 返回假（头文件实际存在且可直接 #include），门控
+ * 把整块 seccomp 静默编成 return -1 桩，安全穹顶随即 fail-closed 拒绝
+ * 启动（0.1.21 e2e 事故）。头文件缺失应表现为构建错误，不允许静默
+ * 降级。 */
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #define AIRY_HAVE_SECCOMP 1
-#endif
-#endif /* __has_include */
 
 #ifndef PR_SET_NO_NEW_PRIVS
 #define PR_SET_NO_NEW_PRIVS 38
@@ -69,8 +110,15 @@
 
 #if defined(__x86_64__)
 #define AIRY_SANDBOX_AUDIT_ARCH AUDIT_ARCH_X86_64
+#elif defined(__i386__)
+/* 32 位 x86 发布腿（debian-i386）：seccomp_data.arch 为 AUDIT_ARCH_I386；
+ * 缺此映射时 ARCH 判为 0，安装必然失败，穹顶 fail-closed 拒启。 */
+#define AIRY_SANDBOX_AUDIT_ARCH AUDIT_ARCH_I386
 #elif defined(__aarch64__)
 #define AIRY_SANDBOX_AUDIT_ARCH AUDIT_ARCH_AARCH64
+#elif defined(__arm__)
+/* armhf 发布腿：32 位 ARM 的 audit 架构号。 */
+#define AIRY_SANDBOX_AUDIT_ARCH AUDIT_ARCH_ARM
 #elif defined(__riscv) && (__riscv_xlen == 64)
 #define AIRY_SANDBOX_AUDIT_ARCH AUDIT_ARCH_RISCV64
 #else
@@ -85,11 +133,7 @@ void airy_native_sandbox_init(airy_native_sandbox_t *sb)
     sb->global_read = 1; /* 默认 "/" 只读基线（历史行为兼容） */
 }
 
-/* ============================================================================
- * Landlock: 默认 "/" 只读 + ro_paths 只读 + rw_paths 读写
- * ============================================================================ */
-
-#if defined(AIRY_HAVE_LANDLOCK)
+/* Landlock: 默认 "/" 只读 + ro_paths 只读 + rw_paths 读写 */
 
 /* Landlock ABI: 1=5.13, 2=5.19 (REFER), 3=6.2 (TRUNCATE). */
 static int landlock_abi(void)
@@ -199,18 +243,6 @@ static int landlock_apply(const airy_native_sandbox_t *sb)
     return rc;
 }
 
-#else /* !AIRY_HAVE_LANDLOCK */
-
-static int landlock_apply(const airy_native_sandbox_t *sb)
-{
-    /* 无 linux/landlock.h：Landlock 层不可用。enabled 由调用方保证为真，
-     * 这里仅返回失败以便调用方感知（不静默降级）。 */
-    (void)sb;
-    return -1;
-}
-
-#endif /* AIRY_HAVE_LANDLOCK */
-
 /* ============================================================================
  * seccomp BPF: deny-list 特权/危险 syscall + 可选网络族
  * ============================================================================ */
@@ -255,51 +287,143 @@ static int seccomp_apply(const airy_native_sandbox_t *sb)
     filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
 
     /* 特权/危险 syscall deny-list（默认拒绝，返回 EPERM）。清单为
-     * 全项目统一口径（tool_d shell 沙箱旧清单并集，机制归位 SSoT）。 */
+     * 全项目统一口径（tool_d shell 沙箱旧清单并集，机制归位 SSoT）。
+     * 各架构 syscall 号不同：i386 无 __NR_kexec_file_load，也没有独立的
+     * __NR_accept（其 accept 走 __NR_socketcall），故逐条按宏存在性编入，
+     * 缺失即跳过——seccomp BPF 属按号匹配，跳过不改变其余条目语义。 */
+#ifdef __NR_ptrace
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_ptrace);
+#endif
+#ifdef __NR_bpf
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_bpf);
+#endif
+#ifdef __NR_perf_event_open
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_perf_event_open);
+#endif
+#ifdef __NR_init_module
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_init_module);
+#endif
+#ifdef __NR_finit_module
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_finit_module);
+#endif
+#ifdef __NR_delete_module
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_delete_module);
+#endif
+#ifdef __NR_kexec_load
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_kexec_load);
+#endif
+#ifdef __NR_kexec_file_load
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_kexec_file_load);
+#endif
+#ifdef __NR_process_vm_readv
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_process_vm_readv);
+#endif
+#ifdef __NR_process_vm_writev
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_process_vm_writev);
+#endif
+#ifdef __NR_reboot
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_reboot);
+#endif
+#ifdef __NR_swapon
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_swapon);
+#endif
+#ifdef __NR_swapoff
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_swapoff);
+#endif
+#ifdef __NR_setns
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_setns);
+#endif
+#ifdef __NR_unshare
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_unshare);
+#endif
+#ifdef __NR_mount
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_mount);
+#endif
+#ifdef __NR_umount2
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_umount2);
+#endif
+#ifdef __NR_pivot_root
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_pivot_root);
+#endif
+#ifdef __NR_acct
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_acct);
+#endif
+#ifdef __NR_sethostname
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_sethostname);
+#endif
+#ifdef __NR_setdomainname
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_setdomainname);
+#endif
+#ifdef __NR_open_by_handle_at
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_open_by_handle_at);
+#endif
+#ifdef __NR_name_to_handle_at
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_name_to_handle_at);
+#endif
+#ifdef __NR_keyctl
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_keyctl);
+#endif
+#ifdef __NR_add_key
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_add_key);
+#endif
+#ifdef __NR_request_key
     AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_request_key);
+#endif
 
     if (sb->deny_network) {
+#ifdef __NR_socket
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_socket);
+#endif
+#ifdef __NR_socketpair
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_socketpair);
+#endif
+#ifdef __NR_socketcall
+        /* i386 的 socket/connect/accept/bind/listen/send/recv 全族经此入口，
+         * 只按直调号拦截会漏掉整族，故一并拒绝。 */
+        AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_socketcall);
+#endif
+#ifdef __NR_connect
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_connect);
+#endif
+#ifdef __NR_accept
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_accept);
+#endif
+#ifdef __NR_accept4
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_accept4);
+#endif
+#ifdef __NR_bind
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_bind);
+#endif
+#ifdef __NR_listen
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_listen);
+#endif
+#ifdef __NR_sendto
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_sendto);
+#endif
+#ifdef __NR_recvfrom
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_recvfrom);
+#endif
+#ifdef __NR_sendmsg
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_sendmsg);
+#endif
+#ifdef __NR_recvmsg
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_recvmsg);
+#endif
+#ifdef __NR_sendmmsg
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_sendmmsg);
+#endif
+#ifdef __NR_recvmmsg
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_recvmmsg);
+#endif
+#ifdef __NR_setsockopt
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_setsockopt);
+#endif
+#ifdef __NR_getsockopt
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_getsockopt);
+#endif
+#ifdef __NR_shutdown
         AIRY_SANDBOX_DENY(filter, n, off_nr, __NR_shutdown);
+#endif
     }
 
     filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
@@ -344,70 +468,96 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
     if (!sb || !sb->enabled)
         return 0; /* 默认关闭 / NULL：零开销 no-op */
 
-    /* Landlock 与 seccomp 独立分层：一层失败不阻断另一层。
-     * 两者皆失败才上报（Landlock 无头文件时依赖 seccomp 仍可成立）。 */
+    /* fail-closed：enabled=1 表示调用方要求隔离。任何一层失败都不能
+     * 静默降级为“部分生效”——尤其 Landlock 失败时文件系统隔离完全缺失，
+     * 却返回成功会让调用方误以为沙箱已生效。 */
     int rc_ll = landlock_apply(sb);
     int rc_sc = seccomp_apply(sb);
 
-    if (rc_ll != 0 && rc_sc != 0)
+    if (rc_ll != 0) {
+        AIRY_LOG_ERROR("native sandbox: landlock layer failed rc=%d, refusing fail-open", rc_ll);
         return -1;
+    }
+    if (rc_sc != 0) {
+        AIRY_LOG_ERROR("native sandbox: seccomp layer failed rc=%d, refusing fail-open", rc_sc);
+        return -1;
+    }
     return 0;
 }
 
-int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count, int default_allow)
+#if defined(AIRY_HAVE_SECCOMP)
+
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+                                int default_allow)
 {
-#if defined(AIRY_HAVE_SECCOMP) && AIRY_SANDBOX_AUDIT_ARCH
-    if ((!rules && count > 0) || count > AIRY_SECCOMP_RULES_MAX)
+#if AIRY_SANDBOX_AUDIT_ARCH
+    if (!rules && count != 0)
+        return -1;
+    /* BPF 指令上限 4096：3 arch + 3*count + 1 尾部。 */
+    if (count > 1000)
         return -1;
 
-    /* 指令上限：架构校验 3 + 载入 nr 1 + 每条规则 2（跳转/裁决）+ 终裁 1 */
-    size_t cap = 4 + count * 2 + 1;
-    struct sock_filter *filter = (struct sock_filter *)AIRY_MALLOC(cap * sizeof(*filter));
+    size_t need = 3 * count + 4;
+    struct sock_filter *filter =
+        (struct sock_filter *)AIRY_CALLOC(need, sizeof(struct sock_filter));
     if (!filter)
         return -1;
 
     const size_t off_arch = offsetof(struct seccomp_data, arch);
     const size_t off_nr = offsetof(struct seccomp_data, nr);
-    const unsigned int errno_rc = SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA);
-    const unsigned int hit_rc = default_allow ? errno_rc : SECCOMP_RET_ALLOW;
     size_t n = 0;
 
     filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_LD | BPF_W | BPF_ABS, off_arch);
-    filter[n++] = AIRY_SANDBOX_BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AIRY_SANDBOX_AUDIT_ARCH, 1, 0);
+    filter[n++] = AIRY_SANDBOX_BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+                                        AIRY_SANDBOX_AUDIT_ARCH, 1, 0);
     filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
-    filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_LD | BPF_W | BPF_ABS, off_nr);
 
-    /* 与默认裁决同向的规则不产生指令：过滤器按实际下发条数定尺。 */
     for (size_t i = 0; i < count; i++) {
-        if ((rules[i].allow != 0) == (default_allow != 0))
-            continue;
-        filter[n++] = AIRY_SANDBOX_BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, rules[i].syscall_nr, 0, 1);
-        filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, hit_rc);
+        uint32_t ret = rules[i].allow
+                           ? (uint32_t)SECCOMP_RET_ALLOW
+                           : (uint32_t)(SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA));
+        filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_LD | BPF_W | BPF_ABS, off_nr);
+        filter[n++] = AIRY_SANDBOX_BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+                                            (uint32_t)rules[i].syscall_nr, 0, 1);
+        filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K, ret);
     }
-    filter[n++] = AIRY_SANDBOX_BPF_STMT(BPF_RET | BPF_K,
-                                        default_allow ? SECCOMP_RET_ALLOW : errno_rc);
 
-    int rc = -1;
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0) {
-        struct sock_fprog prog;
-        prog.len = (unsigned short)n;
-        prog.filter = filter;
-        rc = prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
+    filter[n++] = AIRY_SANDBOX_BPF_STMT(
+        BPF_RET | BPF_K,
+        default_allow ? (uint32_t)SECCOMP_RET_ALLOW
+                      : (uint32_t)(SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)));
+
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        AIRY_FREE(filter);
+        return -1;
     }
+
+    struct sock_fprog prog;
+    prog.len = (unsigned short)n;
+    prog.filter = filter;
+    int rc = prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
     AIRY_FREE(filter);
     return rc;
-#elif defined(AIRY_HAVE_SECCOMP)
-    (void)rules;
-    (void)count;
-    (void)default_allow;
-    return 0; /* 未知架构：无 arch 校验的过滤器不可靠，不安装 */
 #else
     (void)rules;
     (void)count;
     (void)default_allow;
-    return -1; /* 无 linux/filter.h：fail-closed，调用方须感知未安装 */
+    return -1; /* 未知架构：无法生成审计架构校验，显式失败 */
 #endif
 }
+
+#else /* !AIRY_HAVE_SECCOMP */
+
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+                                int default_allow)
+{
+    (void)rules;
+    (void)count;
+    (void)default_allow;
+    return -1; /* 无 seccomp 头文件：调用方显式感知不可用 */
+}
+
+#endif /* AIRY_HAVE_SECCOMP */
 
 #else /* !__linux__ */
 
@@ -430,12 +580,13 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
     return 0; /* macOS/Windows：进程隔离由平台原生机制承担 */
 }
 
-int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count, int default_allow)
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+                                int default_allow)
 {
     (void)rules;
     (void)count;
     (void)default_allow;
-    return 0; /* 非 Linux：无 seccomp，隔离由平台原生机制承担 */
+    return -1; /* 非 Linux 无 seccomp BPF：调用方显式感知不可用 */
 }
 
 #endif /* __linux__ */

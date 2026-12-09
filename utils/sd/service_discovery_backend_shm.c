@@ -3,8 +3,12 @@
 
 /**
  * @file service_discovery_backend_shm.c
- * @brief Cross-process service-discovery shm backend: in-memory registry
- *        (default, cross-process shared-memory semantics).
+ * @brief Process-local service-discovery backend (in-memory registry).
+ *
+ * 该后端只在调用进程内可见：init/refresh/commit 不触碰任何共享内存或
+ * 文件，注册表就是 sd->services。它只适用于单元测试与单进程嵌入，**不能**
+ * 用于守护进程间发现——需要跨进程时由 sd_backend_select 选择文件后端
+ * （AIRY_RUNTIME_DIR/sd，见 service_discovery_backend_file.c）。
  */
 
 #include "service_discovery_internal.h"

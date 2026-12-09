@@ -32,6 +32,9 @@ extern "C" {
 
 typedef struct tool_service tool_service_t;
 
+/* O-1：取消令牌不透明前向声明（真正定义在 utils/sync/cancel_token.h）。 */
+struct airy_cancel_token;
+
 /**
  * @brief Tool access type (improvement 1 P1d: parallel-tool concurrency gating).
  *
@@ -75,7 +78,13 @@ typedef struct {
     const char *tool_id;
     const char *params_json;
     int stream;
+    /* 授权主体：ACL 与审批门按此判定，缺位时由 tool_d 回落 "tool_d"。
+     * 只有明确的代理身份（如 coding_v1）才应填入；运行实例号不得充当主体。 */
     const char *agent_id;
+    /* 审计主体（V-05）：作业台账的 agent 位，通常是会话/运行实例号。与
+     * 授权主体分离——把实例号当主体会因 ACL 无对应条目而 fail-closed。
+     * 缺位时审计回落 agent_id（再缺位回落 "tool_d"）。 */
+    const char *audit_id;
     void *user_data;
     /* C-11：本次执行预算（秒）。0 = 用工具元数据 timeout_sec；>0 时由
      * 服务层按策略上限夹取后覆盖本次执行预算（作业句柄与同步执行共用）。 */
@@ -84,6 +93,12 @@ typedef struct {
      * 0 = 未放行（默认走审批，拒绝则 fail-closed）；1 = 调用方显式声明
      * 接受风险（仍写审计，approval 记为 allow_dangerous）。 */
     int allow_dangerous;
+    /* N-9：调用方预指定的审批请求标识。非空时交互审批用它作 pending 键，
+     * 裁决回帧才能经同一凭据对上本次执行；缺位时由 tool_d 自生成。 */
+    const char *approval_request_id;
+    /* O-1：取消令牌（不参与序列化）。非空时执行面把它透传到平台捕获层，
+     * 取消会真正终止子进程；NULL = 旧语义（仅协作取消）。 */
+    struct airy_cancel_token *cancel_token;
 } tool_execute_request_t;
 
 /**

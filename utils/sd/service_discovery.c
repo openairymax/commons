@@ -213,6 +213,15 @@ const sd_backend_t *sd_backend_select(void)
     const char *env = getenv("AIRY_SD_BACKEND");
     if (env && (strcmp(env, "file") == 0 || strcmp(env, "filesystem") == 0))
         return &sd_backend_file;
+    if (env && strcmp(env, "shm") == 0)
+        return &sd_backend_shm;
+    /* O-74：shm 后端是进程内注册表（init/refresh/commit 无共享内存），
+     * 守护进程用它只会看到自己。因此默认必须走文件后端：它优先落
+     * AIRY_RUNTIME_DIR/sd，无运行时域时回落 $AIRY_HOME/state/sd，
+     * 两种情况都是同机跨进程可见的确定性路径。shm 只在显式
+     * AIRY_SD_BACKEND=shm（单元测试/单进程嵌入）时选入，避免把
+     * 「默认进程内」重新变成静默失效。 */
+    return &sd_backend_file;
 #endif
     return &sd_backend_shm;
 }

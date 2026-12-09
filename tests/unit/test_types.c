@@ -518,6 +518,45 @@ static void test_build_id(void **state)
     assert_string_equal(bid, airy_build_id());
 }
 
+static int g_assert_calls;
+static char g_assert_msg[64];
+
+static void capture_assert(const char *cond, const char *file, int line, const char *func,
+                           const char *msg)
+{
+    (void)cond;
+    (void)file;
+    (void)line;
+    (void)func;
+    g_assert_calls++;
+    g_assert_msg[0] = '\0';
+    if (msg)
+        snprintf(g_assert_msg, sizeof(g_assert_msg), "%s", msg);
+}
+
+static void test_assert_fail_msg(void **state)
+{
+    (void)state;
+
+    /*
+     * 断言失败契约：注册自定义 handler 后，airy_assert_fail_msg 必须把
+     * 条件与消息交给 handler 而不是 abort（生产侧据此降级而非杀进程）。
+     * NDEBUG 构建下 AIRY_ASSERT_MSG 宏为空，这里直接调用处理器本体。
+     */
+    airy_assert_handler_t saved = airy_get_assert_handler();
+
+    g_assert_calls = 0;
+    g_assert_msg[0] = '\0';
+    airy_set_assert_handler(capture_assert);
+
+    airy_assert_fail_msg("0 == 1", __FILE__, __LINE__, __func__, "trim-guard");
+
+    airy_set_assert_handler(saved);
+
+    assert_int_equal(g_assert_calls, 1);
+    assert_string_equal(g_assert_msg, "trim-guard");
+}
+
 static void test_macro_time(void **state)
 {
     (void)state;
@@ -573,6 +612,7 @@ int main(void)
         cmocka_unit_test(test_macro_align),
         cmocka_unit_test(test_ver_ssot),
         cmocka_unit_test(test_build_id),
+        cmocka_unit_test(test_assert_fail_msg),
         cmocka_unit_test(test_macro_time),
     };
 

@@ -9,6 +9,8 @@ set(SOURCES
     platform/src/platform_file.c
     platform/src/platform_sync.c
     platform/src/platform_process.c
+    # Windows 命令行转义（CRT argv 规则）：从进程主文件解出以守住 G24 行数
+    platform/src/platform_process_win.c
     # 匿名管道原语域（0.1.19 §224: 从进程域解出，G24 文件长度收敛）
     platform/src/platform_pipe.c
     # 子进程沙箱（seccomp / seatbelt）（2026-09 §203 B2）
@@ -112,6 +114,8 @@ set(SOURCES
     utils/id/airy_id.c
     # 0c A 类直搬（daemons/common → commons，IRON-6 归位；原在 svc_common 全平台编译）
     utils/ipc/jsonrpc_helpers.c    # JSON-RPC 2.0 辅助
+    # O-5: IPC 类型化 payload 编解码（显式类型 + 自描述帧，JSON-RPC 裸正文兼容）
+    utils/ipc/ipc_payload.c
     utils/ipc/method_dispatcher.c  # 方法分发器（注册表模式）
     utils/ipc/param_validator.c    # JSON-RPC 参数校验
     # 0.1.19 §80: daemon JSON-RPC 请求线格式构建单点（socket 路径与 L2 桥

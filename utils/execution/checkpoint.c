@@ -42,17 +42,6 @@ uint32_t calculate_checksum(const char *data, size_t len)
     return checksum;
 }
 
-const char *state_to_string(airy_checkpoint_state_t state)
-{
-    static const char *state_strings[] = {[CHECKPOINT_STATE_PENDING] = "pending",
-                                          [CHECKPOINT_STATE_COMPLETED] = "completed",
-                                          [CHECKPOINT_STATE_FAILED] = "failed",
-                                          [CHECKPOINT_STATE_INVALID] = "invalid"};
-    if (state >= 0 && state <= CHECKPOINT_STATE_INVALID)
-        return state_strings[state];
-    return "unknown";
-}
-
 static char **safe_str_array_dup(char **src, size_t count)
 {
 
@@ -143,6 +132,18 @@ airy_err_t airy_checkpoint_init(const char *storage_path)
     }
     __builtin_memcpy(g_checkpoint_storage_path, path, len);
     g_checkpoint_storage_path[len] = '\0';
+
+    /* O-49（0.1.21 P1）：init 落实存储目录（含父级）。此前只记录路径
+     * 不建目录，安装态首存必 ENOENT（*.json.tmp 打开失败），检查点在
+     * 生产链路"永不可写"、读回随之永远空转——这正是 O-49 原判"读回侧
+     * 零消费"的存储侧根因之一。目录不可建按 init 失败处理（fail-fast，
+     * 调用方按冷启动/禁用降级），不得静默带病初始化。 */
+    if (airy_mkdir_p(path) != 0) {
+        AIRY_LOG_ERROR("C-L07: Checkpoint: INIT-FAIL — cannot create storage "
+                  "dir path=%s",
+                  path);
+        return AIRY_EIO;
+    }
 
     {
         int expected = 0;

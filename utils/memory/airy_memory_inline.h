@@ -13,6 +13,49 @@
 #include "airy_memory_api.h"
 
 /*
+ * 块实际大小查询：AIRY_FREE 需要在释放路径扣减对应字节数。
+ * 优先使用各平台 malloc 家族自带的可用大小查询；不支持的平台返回 0
+ * （此时仅统计释放次数，保持原有行为），避免引入额外跟踪表开销。
+ */
+#if defined(_WIN32)
+static inline size_t airy_mem_block_size(const void *ptr)
+{
+    (void)ptr;
+    return 0;
+}
+#elif defined(__APPLE__)
+/*
+ * 不包含 <malloc/malloc.h>：严格模式 poison malloc/free 后，Apple SDK 的
+ * 该头在声明 malloc_zone_* 等接口时会命中被 poison 的标识符，编译失败
+ * （macOS CI 实证）。malloc_size 是 libmalloc 的稳定 ABI，按原型声明即可。
+ */
+extern size_t malloc_size(const void *ptr);
+static inline size_t airy_mem_block_size(const void *ptr)
+{
+    return ptr ? (size_t)malloc_size(ptr) : 0;
+}
+#elif defined(__linux__) && defined(__GLIBC__)
+/*
+ * 不包含 <malloc.h>：合规严格模式（AIRY_COMPLIANCE_STRICT）下
+ * banned_functions.h 已 #pragma GCC poison malloc/calloc/realloc/free，
+ * 包含该头会让 libc 原型声明本身触发 poison，编译直接失败（CI Gate 1
+ * 实证）。malloc_usable_size 是 glibc 的稳定 ABI 符号，按原型声明即可，
+ * 不引入被 poison 的标识符。
+ */
+extern size_t malloc_usable_size(void *__ptr);
+static inline size_t airy_mem_block_size(const void *ptr)
+{
+    return ptr ? (size_t)malloc_usable_size((void *)ptr) : 0;
+}
+#else
+static inline size_t airy_mem_block_size(const void *ptr)
+{
+    (void)ptr;
+    return 0;
+}
+#endif
+
+/*
  * Banned-functions backend: under AIRY_COMPLIANCE_STRICT, GCC/Clang poison
  * the bare memcpy/memset/memmove identifiers, so the AIRY_MEM* wrappers must
  * go through __builtin_* to bypass the poison. MSVC has neither the poison
@@ -176,20 +219,31 @@ static inline char *airy_strndup(const char *str, size_t n)
  * @def AIRY_MALLOC(size)
  * @brief 安全内存分配宏
  */
-#define AIRY_MALLOC(size)                      \
-    __extension__({                            \
-        void *__ptr = airy_malloc(size);       \
-        if (__ptr) {                           \
-            airy_mem_stats_record_alloc(size); \
-        }                                      \
-        __ptr;                                 \
+#define AIRY_MALLOC(size)                                  \
+    __extension__({                                        \
+        void *__ptr = airy_malloc(size);                   \
+        if (__ptr) {                                       \
+            size_t __bs = airy_mem_block_size(__ptr);      \
+            airy_mem_stats_record_alloc(__bs ? __bs : (size)); \
+        }                                                  \
+        __ptr;                                             \
     })
 
 /**
  * @def AIRY_CALLOC(num, size)
  * @brief 安全内存分配（清零）宏
  */
-#define AIRY_CALLOC(num, size) airy_calloc(num, size)
+#define AIRY_CALLOC(num, size)                                     \
+    __extension__({                                                \
+        size_t __n = (size_t)(num);                                \
+        size_t __s = (size_t)(size);                               \
+        void *__ptr = airy_calloc(__n, __s);                       \
+        if (__ptr) {                                               \
+            size_t __bs = airy_mem_block_size(__ptr);              \
+            airy_mem_stats_record_alloc(__bs ? __bs : (__n * __s)); \
+        }                                                          \
+        __ptr;                                                     \
+    })
 
 /**
  * @def AIRY_REALLOC(ptr, new_size)
@@ -201,14 +255,14 @@ static inline char *airy_strndup(const char *str, size_t n)
  * @def AIRY_FREE(ptr)
  * @brief 安全内存释放宏
  *
- * Note: airy_mem_stats_record_dealloc(0) is called because we don't
- * track individual block sizes at free time. The dealloc counter is
- * incremented but no bytes are subtracted from current_bytes_allocated.
+ * Note: 释放时按块实际大小扣减 current_bytes_allocated（平台不支持大小
+ * 查询时扣减 0，仅累加释放次数）。分配侧记录同一口径，避免只增不减。
  */
-#define AIRY_FREE(ptr)                    \
-    do {                                  \
-        airy_mem_stats_record_dealloc(0); \
-        airy_free(ptr);                   \
+#define AIRY_FREE(ptr)                                              \
+    do {                                                            \
+        void *__airy_fp = (void *)(ptr);                            \
+        airy_mem_stats_record_dealloc(airy_mem_block_size(__airy_fp)); \
+        airy_free(__airy_fp);                                       \
     } while (0)
 
 

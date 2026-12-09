@@ -106,6 +106,8 @@ void test_sd_callback_health_changes(void);
 void test_sd_deregister_all_nonexistent(void);
 void test_sd_multiple_callbacks(void);
 void test_sd_discover_null_params(void);
+/* O-74：默认后端选择（有运行时域 ⇒ 文件后端，无运行时域 ⇒ 进程内 shm）。 */
+void test_sd_backend_runtime_default(void);
 
 #ifdef __cplusplus
 }

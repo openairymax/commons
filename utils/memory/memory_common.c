@@ -20,12 +20,14 @@
  */
 #define memory_safe_block_size(ptr) ((size_t)0)
 #elif defined(__APPLE__)
-/* macOS 无 <malloc.h>/malloc_usable_size()，对应 API 是 malloc_size()
- * （<malloc/malloc.h>）。 */
-#include <malloc/malloc.h>
+/* macOS 无 <malloc.h>/malloc_usable_size()，对应 API 是 malloc_size()。
+ * 严格合规模式下 malloc 族被 poison，Apple SDK 头声明本身即失败，
+ * 故按 libmalloc 稳定 ABI 原型声明，不包含 <malloc/malloc.h>。 */
+extern size_t malloc_size(const void *ptr);
 #define memory_safe_block_size(ptr) malloc_size(ptr)
 #else
-#include <malloc.h>
+/* 同 _APPLE_ 分支：不包含 <malloc.h>，按 glibc 稳定 ABI 原型声明。 */
+extern size_t malloc_usable_size(void *__ptr);
 #define memory_safe_block_size(ptr) malloc_usable_size(ptr)
 #endif
 
@@ -70,7 +72,11 @@ void *memory_safe_realloc(void *ptr, size_t size)
     if (new_ptr) {
         if (old_size > 0) {
             g_memory_stats.total_freed += old_size;
-            g_memory_stats.current_allocated -= old_size;
+            if (g_memory_stats.current_allocated >= old_size) {
+                g_memory_stats.current_allocated -= old_size;
+            } else {
+                g_memory_stats.current_allocated = 0;
+            }
         }
         g_memory_stats.total_allocated += size;
         g_memory_stats.current_allocated += size;
@@ -94,7 +100,11 @@ void memory_safe_free(void *ptr)
     AIRY_FREE(ptr);
 
     g_memory_stats.total_freed += size;
-    g_memory_stats.current_allocated -= size;
+    if (g_memory_stats.current_allocated >= size) {
+        g_memory_stats.current_allocated -= size;
+    } else {
+        g_memory_stats.current_allocated = 0;
+    }
     g_memory_stats.free_count++;
 }
 

@@ -168,6 +168,11 @@ typedef struct {
      * guessed default. */
     uint32_t context_window;
     uint32_t total_slots;
+    /* 输入侧裁剪事实（P0-2）：超窗时 llm_d 丢弃最旧消息并在此留痕，
+     * wire 面以 input_truncated / input_dropped_messages 下发。未裁剪时
+     * 为 false / 0，与输出侧 truncated 分账，调用方可分别处置。 */
+    bool input_truncated;
+    uint32_t input_dropped_messages;
 } llm_response_t;
 
 /**

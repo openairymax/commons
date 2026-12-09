@@ -20,6 +20,7 @@
 #include <logging.h> /* LOG_ERROR/LOG_INFO/LOG_WARN/LOG_DEBUG → log_write() */
 #include <types.h> /* AIRY_SUCCESS */
 #include "platform.h" /* AIRY_HOME 权威路径：airy_data_dir() 收敛 checkpoint 落盘；airy_time_ns/airy_mtx_* */
+#include "platform_misc.h" /* airy_mkdir_p：init 落实存储目录（O-49，0.1.21 P1） */
 #include "error.h" /* AIRY_ERROR/airy_err_t/AIRY_ERR_STATE_ERROR */
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,8 +58,6 @@ extern void *g_auto_hook_user_data;
 extern uint64_t g_auto_interval_ms;
 
 uint32_t calculate_checksum(const char *data, size_t len);
-
-const char *state_to_string(airy_checkpoint_state_t state);
 
 void init_fields(airy_task_checkpoint_t *cp, const char *task_id, const char *session_id,
                  uint64_t seq);

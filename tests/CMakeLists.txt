@@ -70,7 +70,22 @@ set(UNIT_TEST_SOURCES
     # ErrorModel v1 错误分类 SSoT（0.1.19 §3.7.2 N1：五类 golden +
     # class/JSON 信封往返；直断 cJSON，需自链 cjson）
     unit/test_err_class.c
+    # A-IPC 类型化载荷编解码（g48 R6：JSON-RPC 直通/文本加帧往返、
+    # 非帧归类、帧损坏拒解、is_framed 判别与 name 映射）
+    unit/test_ipc_payload.c
+    # trace 导出 JSON 截断回归（0.1.21 §45.19 T1：单 span 超余量时扩容重发）
+    unit/test_trace.c
+    # 子进程等待墙钟回归（0.1.21 §45.23 P0-1：早退不烧预算、超时按 deadline）
+    unit/test_process_wait.c
 )
+
+# 任务检查点读回（g48 R6：save→load 往返一致、损坏/篡改拒载、
+# 多版本目录取最大序号）；目录遍历与临时目录依赖 POSIX（dirent、
+# /tmp、mkdir(2)），Windows 腿暂不编译（实现本体已含 _WIN32
+# FindFirstFileA 分支，读回 Windows 回归后续单独补）。
+if(NOT WIN32)
+    list(APPEND UNIT_TEST_SOURCES unit/test_checkpoint.c)
+endif()
 
 # 旧 IPC 通道族测试随实现于 0.1.20 退役（实现零生产消费者，见 commons/CMakeLists.txt）。
 
@@ -104,6 +119,13 @@ foreach(test_source ${UNIT_TEST_SOURCES})
         endif()
     endif()
 
+    # test_checkpoint 直测 execution 域头（checkpoint.h，读回侧 O-49），
+    # 该目录属内部头不外扬，公共 include 列表未含，故单独补路径。
+    if(test_source STREQUAL "unit/test_checkpoint.c")
+        target_include_directories(${test_name} PRIVATE
+            ${COMMONS_ROOT}/utils/execution)
+    endif()
+
     target_include_directories(${test_name} PRIVATE
         ${COMMONS_ROOT}/include
         ${COMMONS_ROOT}/platform/include
@@ -133,9 +155,10 @@ foreach(test_source ${UNIT_TEST_SOURCES})
         airy_core
     )
 
-    # 路径体系用例需按环境分进程注册（见文件末尾），通用注册会落到真实
-    # $HOME/.airymaxrt，故对其跳过。
-    if(NOT test_source STREQUAL "unit/test_platform_paths.c")
+    # 路径体系与等待回归均按用例分条注册（见文件末尾），跳过通用注册以免
+    # 同名可执行体被整体重复执行、并让 ctest 名称与施工卡一致。
+    if(NOT test_source STREQUAL "unit/test_platform_paths.c" AND
+       NOT test_source STREQUAL "unit/test_process_wait.c")
         add_test(
             NAME "commons_test_${test_name}"
             COMMAND ${test_name}
@@ -158,4 +181,21 @@ if(TARGET test_platform_paths)
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(commons_test_platform_paths_override PROPERTIES
         ENVIRONMENT "AIRY_HOME=${AIRY_PATHS_TEST_HOME};AIRY_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/paths-test-run")
+endif()
+
+# P0-1 等待语义：同一可执行体按用例名分两条注册，名称与 §45.23 施工卡一致。
+if(TARGET test_process_wait)
+    add_test(NAME commons_test_process_wait_early_exit
+             COMMAND test_process_wait early_exit
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME commons_test_process_wait_timeout_accuracy
+             COMMAND test_process_wait timeout_accuracy
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+endif()
+
+# argv 转义（0.1.21 复审：Windows CRT 引号规则；实现只在 Windows 腿编译）。
+if(WIN32 AND TARGET test_process_wait)
+    add_test(NAME commons_test_process_wait_win_argv
+             COMMAND test_process_wait win_argv
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 endif()
