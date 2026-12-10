@@ -219,14 +219,15 @@ static inline char *airy_strndup(const char *str, size_t n)
  * @def AIRY_MALLOC(size)
  * @brief 安全内存分配宏
  */
-#define AIRY_MALLOC(size)                                  \
-    __extension__({                                        \
-        void *__ptr = airy_malloc(size);                   \
-        if (__ptr) {                                       \
-            size_t __bs = airy_mem_block_size(__ptr);      \
-            airy_mem_stats_record_alloc(__bs ? __bs : (size)); \
-        }                                                  \
-        __ptr;                                             \
+#define AIRY_MALLOC(size)                                          \
+    __extension__({                                                \
+        size_t __req = (size_t)(size);                             \
+        void *__ptr = airy_malloc(__req);                          \
+        if (__ptr) {                                               \
+            size_t __bs = airy_mem_block_size(__ptr);              \
+            airy_mem_stats_record_alloc(__bs ? __bs : __req);      \
+        }                                                          \
+        __ptr;                                                     \
     })
 
 /**
