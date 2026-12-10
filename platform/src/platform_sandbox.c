@@ -470,13 +470,21 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
 
     /* fail-closed：enabled=1 表示调用方要求隔离。任何一层失败都不能
      * 静默降级为“部分生效”——尤其 Landlock 失败时文件系统隔离完全缺失，
-     * 却返回成功会让调用方误以为沙箱已生效。 */
+     * 却返回成功会让调用方误以为沙箱已生效。唯一例外是调用方显式声明
+     * allow_no_landlock 且内核根本不支持 Landlock（ABI<1）：此时按契约
+     * 降级为 seccomp-only，并由调用方自己记录降级事实。内核支持但应用
+     * 失败（EPERM 等）仍必须失败，不得伪装成“不支持”。 */
     int rc_ll = landlock_apply(sb);
+    int ll_unsupported = (rc_ll != 0) && (airy_native_sandbox_landlock_available() == 0);
     int rc_sc = seccomp_apply(sb);
 
-    if (rc_ll != 0) {
+    if (rc_ll != 0 && !(sb->allow_no_landlock && ll_unsupported)) {
         AIRY_LOG_ERROR("native sandbox: landlock layer failed rc=%d, refusing fail-open", rc_ll);
         return -1;
+    }
+    if (rc_ll != 0) {
+        AIRY_LOG_WARN("native sandbox: landlock unsupported by kernel, "
+                      "degraded to seccomp-only isolation");
     }
     if (rc_sc != 0) {
         AIRY_LOG_ERROR("native sandbox: seccomp layer failed rc=%d, refusing fail-open", rc_sc);

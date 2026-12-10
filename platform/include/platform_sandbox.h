@@ -39,6 +39,8 @@ typedef struct airy_native_sandbox {
     int deny_network;            /* 1 = seccomp 拦截 network syscall 族 */
     int global_read;             /* 1 = 默认 "/" 只读基线（白名单叠加写）；
                                     0 = 无全局基线，仅 ro/rw_paths 白名单可达 */
+    int allow_no_landlock;       /* 1 = 内核无 Landlock 时降级为 seccomp-only；
+                                    0 = 任一机制层缺失即失败（默认，fail-closed） */
     const char *const *ro_paths; /* Landlock 追加只读路径（NULL 结尾数组，可 NULL） */
     const char *const *rw_paths; /* Landlock 读写路径（NULL 结尾数组，可 NULL） */
 } airy_native_sandbox_t;
@@ -61,6 +63,8 @@ int airy_native_sandbox_landlock_available(void);
  *
  * Linux: enabled=1 时应用 Landlock 规则 + seccomp filter。成功后当前
  * 进程无法回退。enabled=0 或非 Linux 平台返回 0（no-op）。
+ * allow_no_landlock=1 且内核无 Landlock 时降级为 seccomp-only 并返回 0；
+ * 其余任一层失败仍返回非零。
  *
  * @param sb [in] sandbox config (may be NULL -> no-op)
  * @return 0 = applied or no-op; non-zero = application failed（调用方
