@@ -8,8 +8,9 @@
  * 去 docker 化的进程隔离：Linux 上叠加 Landlock（文件系统规则）+
  * seccomp（syscall BPF 过滤）两层原生沙箱。由 airy_process_spawn 在
  * fork 子进程 exec 前调用 airy_native_sandbox_apply 挂接；enabled=0（默认）
- * 为零开销 no-op，非 Linux 平台（macOS/Windows）也为 no-op，进程隔离
- * 由各平台原生机制承担。
+ * 为零开销 no-op。非 Linux 平台本层无对应原语：enabled=1 时显式返回
+ * 不支持，进程隔离须改由各平台原生机制承担（macOS seatbelt、Windows
+ * 作业对象）。
  *
  * 安全模型（默认只读）：
  *   - Landlock：restrict 后进程只能访问显式允许的路径。默认允许
@@ -32,7 +33,7 @@ extern "C" {
  * @brief Native execution sandbox configuration.
  *
  * @note Thread-safe: N/A (const configuration)
- * @note 仅 Linux 生效；macOS/Windows 恒为 no-op。
+ * @note 仅 Linux 生效；macOS/Windows 上 enabled=1 返回不支持。
  */
 typedef struct airy_native_sandbox {
     int enabled;                 /* 0 = disabled（默认，零开销 no-op） */
@@ -62,9 +63,12 @@ int airy_native_sandbox_landlock_available(void);
  * @brief Apply the sandbox to the current process (fork child, pre-exec).
  *
  * Linux: enabled=1 时应用 Landlock 规则 + seccomp filter。成功后当前
- * 进程无法回退。enabled=0 或非 Linux 平台返回 0（no-op）。
+ * 进程无法回退。enabled=0 或 sb 为 NULL 时返回 0（no-op）。
  * allow_no_landlock=1 且内核无 Landlock 时降级为 seccomp-only 并返回 0；
  * 其余任一层失败仍返回非零。
+ * 非 Linux：本层无 Landlock/seccomp 原语，enabled=1 时显式返回非零
+ * （fail-closed），调用方应改用平台原生隔离（macOS seatbelt、Windows
+ * 作业对象）或中止执行。
  *
  * @param sb [in] sandbox config (may be NULL -> no-op)
  * @return 0 = applied or no-op; non-zero = application failed（调用方

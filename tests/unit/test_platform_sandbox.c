@@ -255,6 +255,12 @@ static int test_sandbox_deny_network(void)
     return 0;
 }
 
+static int test_sandbox_unsupported(void)
+{
+    printf("SKIP: unsupported-platform report (Linux has native mechanism)\n");
+    return 0;
+}
+
 #else /* !__linux__ */
 
 static int test_seccomp_real_install(void)
@@ -281,6 +287,20 @@ static int test_sandbox_deny_network(void)
     return 0;
 }
 
+/* 非 Linux 没有 Landlock/seccomp 原语：请求隔离必须显式失败，禁止
+ * 静默返回 0 让调用方误以为边界已生效（fail-open）。 */
+static int test_sandbox_unsupported(void)
+{
+    airy_native_sandbox_t sb;
+    airy_native_sandbox_init(&sb);
+    TEST_ASSERT(airy_native_sandbox_apply(&sb) == 0,
+                "disabled sandbox stays a no-op on non-Linux");
+    sb.enabled = 1;
+    TEST_ASSERT(airy_native_sandbox_apply(&sb) != 0,
+                "enabled sandbox must report unsupported on non-Linux");
+    return 0;
+}
+
 #endif /* __linux__ */
 
 int main(void)
@@ -297,6 +317,7 @@ int main(void)
     TEST_RUN(test_sandbox_enabled_exec);
     TEST_RUN(test_sandbox_write_restriction);
     TEST_RUN(test_sandbox_deny_network);
+    TEST_RUN(test_sandbox_unsupported);
 
     printf("\n===========================================\n");
     printf("  测试结果: %d 通过, %d 失败\n", passed_tests, failed_tests);

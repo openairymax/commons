@@ -7,7 +7,8 @@
  *
  * In-process Linux sandboxing primitives, applied in the fork child
  * before exec (see platform_process.c). Pure C11, no external deps;
- * non-Linux platforms degrade to no-op.
+ * non-Linux platforms have no such primitives and report unsupported
+ * when isolation is requested (enabled=0 stays a zero-cost no-op).
  *
  * Landlock requires kernel >= 5.13 and linux/landlock.h; seccomp BPF
  * requires linux/filter.h + linux/seccomp.h + linux/audit.h. Absence of
@@ -584,8 +585,16 @@ int airy_native_sandbox_landlock_available(void)
 
 int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
 {
-    (void)sb;
-    return 0; /* macOS/Windows：进程隔离由平台原生机制承担 */
+    if (!sb || !sb->enabled)
+        return 0; /* 默认关闭 / NULL：零开销 no-op */
+
+    /* 非 Linux 没有 Landlock/seccomp 原语。请求隔离时若静默返回 0，调用方
+     * 会误以为边界已生效（fail-open）。macOS 由 seatbelt
+     * （tool_d/os_sandbox_mac.c）、Windows 由作业对象各自承担隔离，本机制
+     * 层必须显式报告“此平台无原生机制”，由调用方改用平台路径或中止。 */
+    AIRY_LOG_ERROR("native sandbox: enabled=1 but Landlock/seccomp unavailable "
+                   "on this platform");
+    return -1;
 }
 
 int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,

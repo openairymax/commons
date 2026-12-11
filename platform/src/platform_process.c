@@ -476,7 +476,8 @@ static void spawn_child(const char *executable, char *const argv[], const airy_p
     }
 
     /* Native sandbox (Landlock + seccomp), applied just before exec;
-     * failure aborts the exec (exit 126). Non-Linux is a no-op. */
+     * failure aborts the exec (exit 126). Non-Linux reports unsupported
+     * when enabled, so a requested boundary is never silently skipped. */
     if (opt && opt->sandbox && opt->sandbox->enabled && airy_native_sandbox_apply(opt->sandbox) != 0)
         _exit(126);
 
