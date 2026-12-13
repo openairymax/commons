@@ -7,6 +7,7 @@
  */
 
 #include "cache_common.h"
+#include "cache_internal.h"
 
 #include "../memory/memory_common.h"
 #include "../sync/sync.h"
@@ -16,8 +17,6 @@
 #include <string.h>
 #include <time.h>
 #include "error.h"
-
-#define HASH_SIZE 1024
 
 /**
  * @brief Cache entry structure.
@@ -40,7 +39,7 @@ typedef struct cache_entry {
  * 锁在同一临界区内摘除两个容器，才能保证两视图始终一致。
  */
 typedef struct cache_impl {
-    cache_entry_t *buckets[HASH_SIZE];
+    cache_entry_t *buckets[CACHE_HASH_SIZE];
     cache_entry_t *lru_head;
     cache_entry_t *lru_tail;
     size_t capacity;
@@ -52,49 +51,6 @@ typedef struct cache_impl {
     atomic_uint64_t evictions;
     cache_config_t manager;
 } cache_impl_t;
-
-cache_config_t cache_create_default_config(void)
-{
-    cache_config_t manager = {.capacity = 1000,
-                              .ttl_sec = 3600,
-                              .hash_func = cache_string_hash,
-                              .compare_func = cache_string_compare,
-                              .key_free_func = cache_string_free,
-                              .value_free_func = cache_string_free,
-                              .key_copy_func = cache_string_copy,
-                              .value_copy_func = cache_string_copy};
-    return manager;
-}
-
-unsigned int cache_string_hash(const void *key)
-{
-    const char *str = (const char *)key;
-    unsigned int h = 5381;
-    while (*str) {
-        h = (h << 5) + h + *str++;
-    }
-    return h % HASH_SIZE;
-}
-
-int cache_string_compare(const void *a, const void *b)
-{
-    return strcmp((const char *)a, (const char *)b);
-}
-
-void *cache_string_copy(const void *data)
-{
-    if (!data) {
-        AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "null parameter");
-    }
-    return memory_safe_strdup((const char *)data);
-}
-
-void cache_string_free(void *data)
-{
-    if (data) {
-        memory_safe_free(data);
-    }
-}
 
 static cache_entry_t *cache_entry_create(const cache_config_t *manager, const void *key,
                                          const void *value)
@@ -254,7 +210,7 @@ cache_t cache_create(const cache_config_t *manager)
  */
 static void cache_drain(cache_impl_t *cache)
 {
-    for (unsigned int i = 0; i < HASH_SIZE; i++) {
+    for (unsigned int i = 0; i < CACHE_HASH_SIZE; i++) {
         cache_entry_t *entry = cache->buckets[i];
         while (entry) {
             cache_entry_t *next = entry->hnext;
@@ -479,23 +435,4 @@ void cache_set_ttl(cache_t cache, int ttl_sec)
     sync_mutex_lock_ex(impl->lock, NULL);
     impl->ttl_sec = ttl_sec;
     sync_mutex_unlock_ex(impl->lock);
-}
-
-cache_t cache_create_string_cache(size_t capacity, int ttl_sec)
-{
-    cache_config_t manager = cache_create_default_config();
-    manager.capacity = capacity;
-    manager.ttl_sec = ttl_sec;
-
-    return cache_create(&manager);
-}
-
-int cache_get_string(cache_t cache, const char *key, char **out_value)
-{
-    return cache_get(cache, key, (void **)out_value);
-}
-
-void cache_put_string(cache_t cache, const char *key, const char *value)
-{
-    cache_put(cache, key, value);
 }

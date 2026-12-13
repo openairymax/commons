@@ -66,6 +66,8 @@ set(SOURCES
     utils/sync/cancel_token.c
     utils/sync/thread_pool.c
     utils/cache/cache_common.c
+    # 字符串键值编解码与字符串型缓存入口（G24 拆分：与引擎的变更驱动不同）
+    utils/cache/cache_string.c
     utils/compat/compat.c
     # POSIX ERE engine for Windows (no <regex.h>); compiled everywhere so
     # the engine itself is unit-tested on Linux too. POSIX callers use the
