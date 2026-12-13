@@ -104,10 +104,6 @@ long sysconf(int name);
 #define HOST_NAME_MAX 256
 
 #include <stdlib.h>
-long airy_platform_getentropy(void *buf, size_t len);
-#ifndef getentropy
-#define getentropy(buf, len) airy_platform_getentropy(buf, len)
-#endif
 
 #define readlink(p, b, s) (-1)
 #define symlink(o, n) (-1)
