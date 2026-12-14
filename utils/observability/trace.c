@@ -25,7 +25,7 @@
 
 static trace_state_t g_trace_state;
 
-static int tr_init(void)
+int tr_init(void)
 {
     if (g_trace_state.initialized) {
         return 0;
