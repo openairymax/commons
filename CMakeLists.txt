@@ -15,7 +15,10 @@ set(SOURCES
     platform/src/platform_pipe.c
     # 子进程沙箱（seccomp / seatbelt）（2026-09 §203 B2）
     platform/src/platform_sandbox.c
+    # AIRY_HOME 路径体系：解析域（platform_paths.c）与文件系统副作用域
+    # （platform_paths_fs.c：mkdir -p / 陈旧 tmp 清理 / 环境变量回写）
     platform/src/platform_paths.c
+    platform/src/platform_paths_fs.c
     # 时间服务：逻辑墙钟 / 时区 / SNTP 校对 / 周期同步（2026-08-30）
     platform/src/platform_time.c
     # 加速器能力探测（0.1.21 B-0）：sysfs/drm 硬件层 + OpenAI 兼容端点层

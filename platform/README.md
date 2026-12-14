@@ -34,7 +34,8 @@ platform/
 ├── src/
 │   ├── platform.c               # 基础工具实现：网络/原子/时间/随机/文件系统/字符串/系统信息/文件锁
 │   ├── platform_compat.c        # 兼容性实现
-│   ├── platform_paths.c         # AIRY_HOME 路径体系（bin/lib/run/logs/config/data/tmp/cache/workspace）
+│   ├── platform_paths.c         # AIRY_HOME 路径体系解析域（bin/lib/run/logs/config/data/tmp/cache/workspace）
+│   ├── platform_paths_fs.c      # 路径体系文件系统副作用域（mkdir -p / 陈旧 tmp 清理 / 环境变量回写）
 │   ├── platform_process.c       # 进程域（start/wait/kill/run_capture/事件源驱动取消执行）
 │   ├── platform_sync.c          # 同步原语域（线程 create/join/detach/set_name、互斥锁、条件变量）
 │   ├── platform_time.c          # 时间与休眠实现

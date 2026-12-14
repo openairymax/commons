@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "airy_types.h"
+#include "platform.h"
 #include "platform_paths.h"
 
 static int expect_path(const char *got, const char *want, const char *what)
@@ -143,6 +144,35 @@ static int check_export(const char *want_run)
     return 0;
 }
 
+/* 建目录域契约（platform_paths_fs.c）：airy_paths_init 必须把解析出的
+ * 十个根全部落成目录。解析与建目录拆成两个编译单元后，若访问器与建目录
+ * 域出现偏差（例如漏项），此处即刻判红。 */
+static int check_created(void)
+{
+    airy_paths_view_t v;
+    if (airy_paths_query(&v) != AIRY_SUCCESS) {
+        fprintf(stderr, "✗FAIL: paths query failed before dir check\n");
+        return 1;
+    }
+    const struct {
+        const char *path;
+        const char *what;
+    } rows[] = {
+        {v.home, "home"}, {v.bin, "bin"},     {v.lib, "lib"},     {v.run, "run"},
+        {v.log, "log"},   {v.config, "config"}, {v.data, "data"}, {v.tmp, "tmp"},
+        {v.cache, "cache"}, {v.workspace, "workspace"},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        airy_file_stat_t st;
+        if (airy_file_stat(rows[i].path, &st) != 0 || !st.exists || !st.is_dir) {
+            fprintf(stderr, "✗FAIL: %s dir not created: '%s'\n", rows[i].what,
+                    rows[i].path ? rows[i].path : "(null)");
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* 进程名契约：日志/审计按进程名默认命名，只有解析失败才允许空串；
  * 成功时必须是不含目录分隔符的纯名字（调用方直接拼进文件名）。 */
 static int check_exe_name(void)
@@ -189,6 +219,8 @@ int main(void)
     if (check_query_view(home, want_run))
         return 1;
     if (check_export(want_run))
+        return 1;
+    if (check_created())
         return 1;
 
     printf("✔PASS: runtime=%s home=%s\n", want_run, home);
