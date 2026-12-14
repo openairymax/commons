@@ -3,97 +3,27 @@
 
 /**
  * @file trace.c
- * @brief Distributed tracing implementation (cross-platform).
+ * @brief 追踪内核：Span 生命周期、事件挂载与全局链表治理
  *
- * Implements distributed tracing:
- * - Span creation and lifecycle management
- * - Event annotation and attribute addition
- * - JSON tracing export
- * - Conforms to the OpenTelemetry tracing spec
+ * 本单元独占全局状态（trace_state_t）与懒初始化：创建/结束 Span、追加事件、
+ * 清理链表都在此完成。JSON 序列化在 trace_export.c，两者经 trace_internal.h
+ * 共享节点布局，全局状态只有一份——各持一份会让导出永远读到空链表。
+ *
+ * 容量上限（MAX_SPANS / MAX_EVENTS_PER_SPAN）是热路径兜底：超限丢弃新样本
+ * 而不阻塞调用方，保证长时间运行不无界增长。
  */
 
-#include "trace.h"
+#include "trace_internal.h"
 
-#include "observability.h"
-
-#include <stdlib.h>
+#include <time.h>
 
 /* Unified base library compatibility layer */
 #include "airy_memory.h"
 #include "string_compat.h"
 
-#include <ctype.h>
-#include <string.h>
-#include <stdarg.h>
-#include <time.h>
-
-#include "atomic_compat.h"
-#include "platform.h"
 #include "error.h"
 
-#ifndef _WIN32
-#include <stdint.h>
-#include <unistd.h>
-#endif
-
-#define MAX_SPANS 1024
-#define MAX_EVENTS_PER_SPAN 64
-#define MAX_TRACE_ID_LEN 64
-#define MAX_SPAN_ID_LEN 32
-
-typedef struct trace_event {
-    char name[128];
-    int64_t timestamp;
-    char attributes[512];
-    struct trace_event *next;
-} trace_event_t;
-
-typedef airy_mtx_t trace_mutex_t;
-
-static int tr_mtx_init(trace_mutex_t *mutex)
-{
-    return airy_mtx_init(mutex);
-}
-
-static void tr_mtx_free(trace_mutex_t *mutex)
-{
-    airy_mtx_destroy(mutex);
-}
-
-static void tr_mtx_lock(trace_mutex_t *mutex)
-{
-    airy_mtx_lock(mutex);
-}
-
-static void tr_mtx_unlock(trace_mutex_t *mutex)
-{
-    airy_mtx_unlock(mutex);
-}
-
-struct airy_trace_span {
-    char trace_id[MAX_TRACE_ID_LEN];
-    char span_id[MAX_SPAN_ID_LEN]; /**< Span ID */
-    char parent_id[MAX_SPAN_ID_LEN];
-    char name[128];
-    int64_t start_time;
-    int64_t end_time;
-    atomic_int status;
-    trace_event_t *events;
-    trace_event_t *events_tail;
-    int event_count;
-    trace_mutex_t mutex;
-    struct airy_trace_span *next;
-};
-
-static struct {
-    atomic_uint64_t span_counter;
-    atomic_uint64_t trace_counter;
-    airy_trace_span_t *head;
-    airy_trace_span_t *tail;
-    trace_mutex_t mutex;
-    int initialized;
-    int span_count;
-} g_trace_state;
+static trace_state_t g_trace_state;
 
 static int tr_init(void)
 {
@@ -101,7 +31,7 @@ static int tr_init(void)
         return 0;
     }
 
-    if (tr_mtx_init(&g_trace_state.mutex) != 0) {
+    if (airy_mtx_init(&g_trace_state.mutex) != 0) {
         return AIRY_EINVAL;
     }
 
@@ -112,6 +42,11 @@ static int tr_init(void)
     g_trace_state.span_count = 0;
     g_trace_state.initialized = 1;
     return 0;
+}
+
+trace_state_t *tr_state(void)
+{
+    return &g_trace_state;
 }
 
 static void generate_id(char *buffer, size_t size, uint64_t counter, const char *prefix)
@@ -193,17 +128,17 @@ airy_trace_span_t *airy_trace_begin(const char *name, const char *parent_id)
     span->events_tail = NULL;
     span->event_count = 0;
 
-    if (tr_mtx_init(&span->mutex) != 0) {
+    if (airy_mtx_init(&span->mutex) != 0) {
         AIRY_FREE(span);
         AIRY_ERROR_NULL(AIRY_ERR_OVERFLOW, "limit exceeded");
     }
 
-    tr_mtx_lock(&g_trace_state.mutex);
+    airy_mtx_lock(&g_trace_state.mutex);
 
     /* 热路径埋点必须可长期运行：超过上限时丢弃新 span，避免无界增长。 */
     if (g_trace_state.span_count >= MAX_SPANS) {
-        tr_mtx_unlock(&g_trace_state.mutex);
-        tr_mtx_free(&span->mutex);
+        airy_mtx_unlock(&g_trace_state.mutex);
+        airy_mtx_destroy(&span->mutex);
         AIRY_FREE(span);
         return NULL;
     }
@@ -218,7 +153,7 @@ airy_trace_span_t *airy_trace_begin(const char *name, const char *parent_id)
     }
     g_trace_state.span_count++;
 
-    tr_mtx_unlock(&g_trace_state.mutex);
+    airy_mtx_unlock(&g_trace_state.mutex);
 
     return span;
 }
@@ -229,17 +164,17 @@ void airy_trace_end(airy_trace_span_t *span)
         return;
     }
 
-    tr_mtx_lock(&span->mutex);
+    airy_mtx_lock(&span->mutex);
 
     if (atomic_load(&span->status) != 0) {
-        tr_mtx_unlock(&span->mutex);
+        airy_mtx_unlock(&span->mutex);
         return;
     }
 
     span->end_time = (int64_t)(airy_time_ns() / 1000);
     atomic_store(&span->status, 1);
 
-    tr_mtx_unlock(&span->mutex);
+    airy_mtx_unlock(&span->mutex);
 }
 
 void airy_trace_add_event(airy_trace_span_t *span, const char *name, const char *attributes)
@@ -248,21 +183,21 @@ void airy_trace_add_event(airy_trace_span_t *span, const char *name, const char 
         return;
     }
 
-    tr_mtx_lock(&span->mutex);
+    airy_mtx_lock(&span->mutex);
 
     if (atomic_load(&span->status) == 2) {
-        tr_mtx_unlock(&span->mutex);
+        airy_mtx_unlock(&span->mutex);
         return;
     }
 
     if (span->event_count >= MAX_EVENTS_PER_SPAN) {
-        tr_mtx_unlock(&span->mutex);
+        airy_mtx_unlock(&span->mutex);
         return;
     }
 
     trace_event_t *event = create_event(name, attributes);
     if (!event) {
-        tr_mtx_unlock(&span->mutex);
+        airy_mtx_unlock(&span->mutex);
         return;
     }
 
@@ -276,162 +211,7 @@ void airy_trace_add_event(airy_trace_span_t *span, const char *name, const char 
 
     span->event_count++;
 
-    tr_mtx_unlock(&span->mutex);
-}
-
-/* snprintf 截断时返回「应有长度」而非实际写入量，直接 offset += 会让
- * offset 越过 buffer_size，后续 buffer_size - offset 下溢成巨值，
- * 构成越界写。统一经该包装追加：截断时把 offset 钳到 buffer_size-1
- * （保持 NUL 终止），由导出循环的倍增扩容逻辑接力。 */
-static size_t trace_append(char *buffer, size_t buffer_size, size_t offset, const char *fmt, ...)
-{
-    if (!buffer || offset + 1 >= buffer_size)
-        return offset;
-
-    va_list ap;
-    va_start(ap, fmt);
-    int need = vsnprintf(buffer + offset, buffer_size - offset, fmt, ap);
-    va_end(ap);
-
-    if (need < 0)
-        return offset;
-    if ((size_t)need >= buffer_size - offset)
-        return buffer_size - 1;
-    return offset + (size_t)need;
-}
-
-static size_t tr_emit(char *buffer, size_t buffer_size, size_t offset, trace_event_t *event)
-{
-    offset = trace_append(buffer, buffer_size, offset, "    \"events\": [\n");
-
-    int first_event = 1;
-    while (event) {
-        if (!first_event) {
-            offset = trace_append(buffer, buffer_size, offset, ",\n");
-        }
-        first_event = 0;
-
-        offset = trace_append(buffer, buffer_size, offset,
-                              "      {\"name\": \"%s\", \"timestamp\": %lld", event->name,
-                              (long long)event->timestamp);
-
-        if (event->attributes[0]) {
-            offset = trace_append(buffer, buffer_size, offset, ", \"attributes\": %s",
-                                  event->attributes);
-        }
-
-        offset = trace_append(buffer, buffer_size, offset, "}");
-        event = event->next;
-    }
-
-    offset = trace_append(buffer, buffer_size, offset, "\n    ]");
-    return offset;
-}
-
-char *airy_trace_export(void)
-{
-    if (tr_init() != 0) {
-        AIRY_ERROR_NULL(AIRY_ERR_UNKNOWN, "validation failed");
-    }
-
-    tr_mtx_lock(&g_trace_state.mutex);
-
-    size_t buffer_size = 4096;
-    char *buffer = (char *)AIRY_MALLOC(buffer_size);
-    if (!buffer) {
-        tr_mtx_unlock(&g_trace_state.mutex);
-        AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "null parameter");
-    }
-
-    size_t offset = 0;
-    offset = trace_append(buffer, buffer_size, offset, "[\n");
-
-    airy_trace_span_t *span = g_trace_state.head;
-    int first = 1;
-
-    while (span) {
-        size_t span_start = offset;
-
-    retry_span:
-        tr_mtx_lock(&span->mutex);
-
-        if (!first) {
-            offset = trace_append(buffer, buffer_size, offset, ",\n");
-        }
-        first = 0;
-
-        offset = trace_append(buffer, buffer_size, offset, "  {\n");
-        offset = trace_append(buffer, buffer_size, offset, "    \"trace_id\": \"%s\",\n",
-                              span->trace_id);
-        offset = trace_append(buffer, buffer_size, offset, "    \"span_id\": \"%s\",\n",
-                              span->span_id);
-
-        if (span->parent_id[0]) {
-            offset = trace_append(buffer, buffer_size, offset, "    \"parent_id\": \"%s\",\n",
-                                  span->parent_id);
-        }
-
-        offset = trace_append(buffer, buffer_size, offset, "    \"name\": \"%s\",\n", span->name);
-        offset =
-            trace_append(buffer, buffer_size, offset, "    \"start_time\": %lld,\n",
-                         (long long)span->start_time);
-
-        if (span->end_time > 0) {
-            offset = trace_append(buffer, buffer_size, offset, "    \"end_time\": %lld,\n",
-                                  (long long)span->end_time);
-            offset = trace_append(buffer, buffer_size, offset, "    \"duration_us\": %lld,\n",
-                                  (long long)(span->end_time - span->start_time));
-        }
-
-        offset = trace_append(buffer, buffer_size, offset, "    \"status\": \"%s\",\n",
-                              atomic_load(&span->status) == 1 ? "ok" :
-                              atomic_load(&span->status) == 2 ? "error" :
-                                                                "running");
-
-        if (span->event_count > 0) {
-            offset = tr_emit(buffer, buffer_size, offset, span->events);
-        }
-
-        offset = trace_append(buffer, buffer_size, offset, "\n  }");
-
-        tr_mtx_unlock(&span->mutex);
-
-        /* 截断判定：trace_append 截断时把 offset 钳到 buffer_size-1，此后本
-         * span 的追加全部变成空操作——仅靠整条 span 之后的扩容补不回已丢
-         * 失的尾段，导出 JSON 会在这里断掉。被钳制即扩容并从本 span 起点
-         * 重发，直到完整写入（恰好写满到 size-1 的无损情形只是多一次重发）。 */
-        if (offset >= buffer_size - 1) {
-            buffer_size *= 2;
-            char *new_buffer = (char *)AIRY_REALLOC(buffer, buffer_size);
-            if (!new_buffer) {
-                tr_mtx_unlock(&g_trace_state.mutex);
-                AIRY_FREE(buffer);
-                AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "trace export grow failed");
-            }
-            buffer = new_buffer;
-            offset = span_start;
-            goto retry_span;
-        }
-
-        span = span->next;
-
-        if (buffer_size > 512 && offset >= buffer_size - 512) {
-            buffer_size *= 2;
-            char *new_buffer = (char *)AIRY_REALLOC(buffer, buffer_size);
-            if (!new_buffer) {
-                tr_mtx_unlock(&g_trace_state.mutex);
-                AIRY_FREE(buffer);
-                AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "null parameter");
-            }
-            buffer = new_buffer;
-        }
-    }
-
-    offset = trace_append(buffer, buffer_size, offset, "\n]");
-
-    tr_mtx_unlock(&g_trace_state.mutex);
-
-    return buffer;
+    airy_mtx_unlock(&span->mutex);
 }
 
 void airy_trace_cleanup(void)
@@ -440,19 +220,19 @@ void airy_trace_cleanup(void)
         return;
     }
 
-    tr_mtx_lock(&g_trace_state.mutex);
+    airy_mtx_lock(&g_trace_state.mutex);
 
     airy_trace_span_t *span = g_trace_state.head;
     while (span) {
         airy_trace_span_t *next = span->next;
 
-        tr_mtx_lock(&span->mutex);
+        airy_mtx_lock(&span->mutex);
         span->end_time = (int64_t)(airy_time_ns() / 1000);
         atomic_store(&span->status, 1);
         free_events(span->events);
-        tr_mtx_unlock(&span->mutex);
+        airy_mtx_unlock(&span->mutex);
 
-        tr_mtx_free(&span->mutex);
+        airy_mtx_destroy(&span->mutex);
         AIRY_FREE(span);
 
         span = next;
@@ -462,7 +242,7 @@ void airy_trace_cleanup(void)
     g_trace_state.tail = NULL;
     g_trace_state.span_count = 0;
 
-    tr_mtx_unlock(&g_trace_state.mutex);
+    airy_mtx_unlock(&g_trace_state.mutex);
 }
 
 int airy_trace_get_span_count(void)
@@ -471,7 +251,7 @@ int airy_trace_get_span_count(void)
         return 0;
     }
 
-    tr_mtx_lock(&g_trace_state.mutex);
+    airy_mtx_lock(&g_trace_state.mutex);
 
     int count = 0;
     airy_trace_span_t *span = g_trace_state.head;
@@ -480,7 +260,7 @@ int airy_trace_get_span_count(void)
         span = span->next;
     }
 
-    tr_mtx_unlock(&g_trace_state.mutex);
+    airy_mtx_unlock(&g_trace_state.mutex);
 
     return count;
 }

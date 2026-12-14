@@ -35,7 +35,9 @@ observability/
 ├── logger.h                   # AIRY_LOG_* 宏权威定义 + airy_log_* 函数声明
 ├── logger.c                   # airy_log_* 实现（委托 utils/logging 引擎）
 ├── trace.h                    # 链路追踪接口（Span 句柄 + 只读 getter）
-├── trace.c                    # 追踪实现（全局 Span 链表 + 每 Span 互斥锁）
+├── trace_internal.h           # 内核内部契约（节点布局/上限/状态句柄，不安装）
+├── trace.c                    # 追踪内核（Span 生命周期 + 全局链表 + 每 Span 互斥锁）
+├── trace_export.c             # 追踪导出域（链表 → OpenTelemetry 风格 JSON）
 ├── unified_metrics.h          # 统一指标注册表接口（um_*）
 ├── unified_metrics.c          # 统一指标实现（含默认系统指标采集）
 ├── alert_manager.h            # 告警管理接口（am_*）
@@ -108,7 +110,7 @@ observability/
 
 ### 容量限制与 ID 格式
 
-以下上限定义于 `trace.c`：
+以下上限定义于 `trace_internal.h`：
 
 | 参数 | 值 |
 |------|-----|

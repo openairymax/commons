@@ -34,6 +34,8 @@ set(SOURCES
     utils/token/scan.c
     utils/observability/logger.c
     utils/observability/trace.c
+    # 追踪导出域：JSON 序列化（内部契约 trace_internal.h，全局状态仍归 trace.c）
+    utils/observability/trace_export.c
     utils/error/handler.c
     # 错误码目录表拆分：纯静态映射单元（内部契约 error_catalog_internal.h）
     utils/error/error_catalog.c
