@@ -37,6 +37,8 @@ set(SOURCES
     # 追踪导出域：JSON 序列化（内部契约 trace_internal.h，全局状态仍归 trace.c）
     utils/observability/trace_export.c
     utils/error/handler.c
+    # 国际化域：语言选择、i18n 目录注册与多语言错误链 JSON 序列化（2026-12-14 G24 拆件）
+    utils/error/handler_i18n.c
     # 错误码目录表拆分：纯静态映射单元（内部契约 error_catalog_internal.h）
     utils/error/error_catalog.c
     # 0.1.19 §3.7.2 N1：ErrorModel v1 错误分类 SSoT（class/JSON 契约）
