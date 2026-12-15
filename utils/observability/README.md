@@ -39,7 +39,9 @@ observability/
 ├── trace.c                    # 追踪内核（Span 生命周期 + 全局链表 + 每 Span 互斥锁）
 ├── trace_export.c             # 追踪导出域（链表 → OpenTelemetry 风格 JSON）
 ├── unified_metrics.h          # 统一指标注册表接口（um_*）
-├── unified_metrics.c          # 统一指标实现（含默认系统指标采集）
+├── unified_metrics_internal.h # 指标内部契约（状态布局/状态句柄，不安装）
+├── unified_metrics.c          # 统一指标实现（注册表 + 默认系统指标采集）
+├── metrics_export.c           # 指标导出域（Prometheus 文本 / JSON 序列化）
 ├── alert_manager.h            # 告警管理接口（am_*）
 └── alert_manager.c            # 告警规则引擎与通知通道实现
 ```

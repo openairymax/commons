@@ -146,6 +146,8 @@ set(SOURCES
     utils/sync/airy_event_timer.c
     # 0c A 类直搬：observability 域
     utils/observability/unified_metrics.c
+    # 统一指标导出域：Prometheus/JSON 序列化（内部契约 unified_metrics_internal.h）
+    utils/observability/metrics_export.c
     utils/observability/alert_manager.c
     # 0c A 类直搬：security 域（log_sanitizer）
     utils/security/log_sanitizer.c
