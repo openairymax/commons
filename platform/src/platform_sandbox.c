@@ -11,7 +11,7 @@
  *
  * seccomp BPF 依赖 linux/filter.h + linux/seccomp.h + linux/audit.h，头文件
  * 缺失即构建错误；Landlock 文件系统规则层位于 platform_sandbox_landlock.c，
- * 经内部入口 airy_ll_apply 串联，任一缺失或架构不支持仅降级该层。
+ * 经内部入口 sb_ll_apply 串联，任一缺失或架构不支持仅降级该层。
  */
 
 #if defined(__linux__)
@@ -78,7 +78,7 @@ void airy_native_sandbox_init(airy_native_sandbox_t *sb)
     sb->global_read = 1; /* 默认 "/" 只读基线（历史行为兼容） */
 }
 
-/* Landlock 文件系统规则层见 platform_sandbox_landlock.c（内部入口 airy_ll_apply）。 */
+/* Landlock 文件系统规则层见 platform_sandbox_landlock.c（内部入口 sb_ll_apply）。 */
 
 /* ============================================================================
  * seccomp BPF: deny-list 特权/危险 syscall + 可选网络族
@@ -302,7 +302,7 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
      * allow_no_landlock 且内核根本不支持 Landlock（ABI<1）：此时按契约
      * 降级为 seccomp-only，并由调用方自己记录降级事实。内核支持但应用
      * 失败（EPERM 等）仍必须失败，不得伪装成“不支持”。 */
-    int rc_ll = airy_ll_apply(sb);
+    int rc_ll = sb_ll_apply(sb);
     int ll_unsupported = (rc_ll != 0) && (airy_native_sandbox_landlock_available() == 0);
     int rc_sc = seccomp_apply(sb);
 

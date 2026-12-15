@@ -7,7 +7,7 @@
  *
  * 承接 platform_sandbox.c 拆出的 Landlock 域：UAPI 自备、ABI 探测、
  * 路径规则构建与 restrict_self。seccomp BPF 层仍在 platform_sandbox.c，
- * 两层经内部入口 airy_ll_apply 串联；公共 API 与非 Linux 报告语义不变。
+ * 两层经内部入口 sb_ll_apply 串联；公共 API 与非 Linux 报告语义不变。
  */
 
 #if defined(__linux__)
@@ -127,7 +127,7 @@ static int landlock_add_path(int ruleset_fd, uint64_t allowed_access, const char
     return rc;
 }
 
-int airy_ll_apply(const airy_native_sandbox_t *sb)
+int sb_ll_apply(const airy_native_sandbox_t *sb)
 {
     int abi = landlock_abi();
     if (abi < 1) {

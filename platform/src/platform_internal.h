@@ -114,6 +114,6 @@ void airy_win_build_argv(const char *executable, char *const argv[], char *cmdli
 
 /* 沙箱 Landlock 域协作：platform_sandbox.c 经此入口挂接
  * platform_sandbox_landlock.c 实现的 Landlock 文件系统规则层。 */
-int airy_ll_apply(const airy_native_sandbox_t *sb);
+int sb_ll_apply(const airy_native_sandbox_t *sb);
 
 #endif /* AIRY_PLATFORM_INTERNAL_H */
