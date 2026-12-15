@@ -112,4 +112,8 @@
  * 供同域的 start/run_capture/spawn 三处调用点共用。 */
 void airy_win_build_argv(const char *executable, char *const argv[], char *cmdline, size_t cap);
 
+/* 沙箱 Landlock 域协作：platform_sandbox.c 经此入口挂接
+ * platform_sandbox_landlock.c 实现的 Landlock 文件系统规则层。 */
+int airy_ll_apply(const airy_native_sandbox_t *sb);
+
 #endif /* AIRY_PLATFORM_INTERNAL_H */
