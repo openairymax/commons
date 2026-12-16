@@ -38,7 +38,7 @@ ipc: error memory cjson compat sync platform
 logging: compat error memory observability platform
 memory: error platform include
 network: error types
-observability: include
+observability: include platform
 platform: compat include
 print:
 quality: error
