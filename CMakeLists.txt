@@ -30,6 +30,9 @@ set(SOURCES
     # 0c A 类直搬：平台扩展实现（airy_dl_*/airy_sock_*/进程/线程别名等，
     # 声明在 platform/include/daemon_platform_ext.h，从 daemons 迁入）
     platform/src/platform_compat.c
+    # 0.1.21 §45.197：套接字扩展域（初始化、TCP/AF_UNIX 端点与收发原语，
+    # 自 platform_compat.c 拆入独立翻译单元）
+    platform/src/platform_sock_core.c
     # 出站连接与阻塞整包收发（0.1.21 N-2：A-IPC 客户端唯一平台出口）
     platform/src/platform_sock_conn.c
     utils/token/counter.c
