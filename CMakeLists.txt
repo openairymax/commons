@@ -189,7 +189,8 @@ set(SOURCES
 # POSIX 依赖（原误并入上方 NOT WIN32 组）。#118 实证 MSVC 下
 # airy_coreloopthree orchestrator 引用 cb_*（cb_manager_create 等）时
 # think_d 12×LNK2001——Windows 同样需要熔断能力，从 ipc_common 组剥离。
-list(APPEND SOURCES utils/ipc/circuit_breaker.c)
+list(APPEND SOURCES utils/ipc/circuit_breaker.c
+     utils/ipc/circuit_breaker_state.c)
 # 0.1.19 §3.6 D7: IPC 重连退避 + 失败窗口聚合原语全平台编译：纯算术状态机，
 # 无 POSIX/日志依赖（gateway PEP epoch 观察线程为当前唯一消费方）。
 list(APPEND SOURCES utils/ipc/ipc_backoff.c)
