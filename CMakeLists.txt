@@ -10,6 +10,10 @@ set(SOURCES
     # 文件级原语域：删除与原子替换改名（全树落盘替换唯一入口）
     platform/src/platform_file.c
     platform/src/platform_sync.c
+    # Windows 同步后端（0.1.21 §45.199 自 platform_sync.c 拆出）：线程/互斥量/条件变量
+    platform/src/platform_sync_win_core.c
+    # Windows 读写锁与一次性初始化后端（0.1.21 §45.199 自 platform_sync.c 拆出）
+    platform/src/platform_sync_win_rwlock.c
     platform/src/platform_process.c
     # Windows 进程后端（0.1.21 §45.198 自 platform_process.c 拆出）
     platform/src/platform_process_win_core.c
