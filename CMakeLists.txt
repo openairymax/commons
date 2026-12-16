@@ -5,6 +5,8 @@ set(SOURCES
     # platform 兼容层按功能域拆分：主文件/同步原语/进程/路径
     # 2026-08-27 目录整理：实现集中到 src/，include/ 仅保留公共头
     platform/src/platform.c
+    # 系统信息与硬件画像域（0.1.21 G24 拆件）：OS/CPU/内存/GPU 探测
+    platform/src/platform_sysinfo.c
     # 文件级原语域：删除与原子替换改名（全树落盘替换唯一入口）
     platform/src/platform_file.c
     platform/src/platform_sync.c
