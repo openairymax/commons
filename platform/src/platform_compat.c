@@ -28,7 +28,6 @@
 #include <sys/sysinfo.h>
 #endif
 #include <poll.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <sys/sysctl.h>
