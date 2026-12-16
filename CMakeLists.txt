@@ -149,6 +149,8 @@ set(SOURCES
     # 统一指标导出域：Prometheus/JSON 序列化（内部契约 unified_metrics_internal.h）
     utils/observability/metrics_export.c
     utils/observability/alert_manager.c
+    utils/observability/alert_manager_eval.c
+    utils/observability/alert_manager_alert.c
     # 0c A 类直搬：security 域（log_sanitizer）
     utils/security/log_sanitizer.c
     # 0c A 类直搬：跨进程服务发现全家族（g14 补完 P0.17 phase 4 半程迁移，
