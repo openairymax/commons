@@ -112,13 +112,46 @@
  * 供同域的 start/run_capture/spawn 三处调用点共用。 */
 void airy_win_build_argv(const char *executable, char *const argv[], char *cmdline, size_t cap);
 
-/* 进程域公共辅助（platform_process.c）：POSIX 与 Windows 后端
- * （platform_process_win_core.c）共用的参数校验、捕获缓冲与管道收尾。 */
-int airy_proc_prep(const char *exe, char *const argv[], airy_process_info_t *proc,
-                   int in_pipe[2], int out_pipe[2], int err_pipe[2]);
-size_t airy_cap_copy(char *dst, size_t cap, size_t off, const char *src, size_t n);
-void airy_cap_seal(char *output, size_t output_size, size_t off);
-void airy_pp_close(int fds[2]);
+/* 进程域公共辅助：POSIX 与 Windows 后端（platform_process_win_core.c）
+ * 共用的管道收尾、参数校验与捕获缓冲写点。 */
+static inline void airy_pp_close(int fds[2])
+{
+    airy_pipe_close(&fds[0]);
+    airy_pipe_close(&fds[1]);
+}
+
+static inline int airy_proc_prep(const char *exe, char *const argv[],
+                                 airy_process_info_t *proc, int in_pipe[2],
+                                 int out_pipe[2], int err_pipe[2])
+{
+    if (!exe || !argv || !proc)
+        return AIRY_EINVAL;
+    AIRY_MEMSET(proc, 0, sizeof(airy_process_info_t));
+    proc->stdin_fd = -1;
+    proc->stdout_fd = -1;
+    proc->stderr_fd = -1;
+    in_pipe[0] = in_pipe[1] = -1;
+    out_pipe[0] = out_pipe[1] = -1;
+    err_pipe[0] = err_pipe[1] = -1;
+    return 0;
+}
+
+static inline size_t airy_cap_copy(char *dst, size_t cap, size_t off,
+                                   const char *src, size_t n)
+{
+    if (!dst || cap == 0 || off + 1 >= cap)
+        return off;
+    if (n > cap - 1 - off)
+        n = cap - 1 - off;
+    __builtin_memcpy(dst + off, src, n);
+    return off + n;
+}
+
+static inline void airy_cap_seal(char *output, size_t output_size, size_t off)
+{
+    if (output && output_size > 0)
+        output[off] = '\0';
+}
 
 /* 沙箱 Landlock 域协作：platform_sandbox.c 经此入口挂接
  * platform_sandbox_landlock.c 实现的 Landlock 文件系统规则层。 */

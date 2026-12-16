@@ -9,53 +9,6 @@
 
 #include "platform_internal.h"
 
-/* Pipe-pair teardown helper for the process implementation below; the
- * public airy_pipe_* primitives live in platform_pipe.c. */
-void airy_pp_close(int fds[2])
-{
-    airy_pipe_close(&fds[0]);
-    airy_pipe_close(&fds[1]);
-}
-
-/* Shared spawn prologue: validate arguments, reset the process handle and
- * stdio descriptors, and seed the three pipe pairs to "closed". The win and
- * posix spawn bodies diverge only after this point, so the prologue is
- * defined once here instead of being duplicated in both platform branches. */
-int airy_proc_prep(const char *exe, char *const argv[], airy_process_info_t *proc,
-                   int in_pipe[2], int out_pipe[2], int err_pipe[2])
-{
-    if (!exe || !argv || !proc)
-        return AIRY_EINVAL;
-    AIRY_MEMSET(proc, 0, sizeof(airy_process_info_t));
-    proc->stdin_fd = -1;
-    proc->stdout_fd = -1;
-    proc->stderr_fd = -1;
-    in_pipe[0] = in_pipe[1] = -1;
-    out_pipe[0] = out_pipe[1] = -1;
-    err_pipe[0] = err_pipe[1] = -1;
-    return 0;
-}
-
-/* 捕获缓冲的唯一写入点：尾部始终留一个 '\0'，超界按剩余空间截断。
- * 两个平台分支原先各自内联了同一段越界计算，缩容时极易一处改、另一处漏。 */
-size_t airy_cap_copy(char *dst, size_t cap, size_t off, const char *src, size_t n)
-{
-    if (!dst || cap == 0 || off + 1 >= cap)
-        return off;
-    if (n > cap - 1 - off)
-        n = cap - 1 - off;
-    __builtin_memcpy(dst + off, src, n);
-    return off + n;
-}
-
-/* 捕获缓冲的收尾写点：off=0 即清空，其余为正文尾部定界。判空集中在这里，
- * 两平台分支的缓冲生命周期形状因此完全一致。 */
-void airy_cap_seal(char *output, size_t output_size, size_t off)
-{
-    if (output && output_size > 0)
-        output[off] = '\0';
-}
-
 #if !AIRY_PLATFORM_WINDOWS
 
 /* post-fork exec failure diagnostics: snprintf/strerror are unsafe in the
