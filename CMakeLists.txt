@@ -164,6 +164,11 @@ set(SOURCES
     utils/observability/alert_manager_alert.c
     # 0c A 类直搬：security 域（log_sanitizer）
     utils/security/log_sanitizer.c
+    # 0.1.21 门禁收敛：SHA-256/HMAC、base64url、密钥与令牌 MAC 机制件
+    # （agent_d 续跑令牌 / airy_cli status / mem_d 缓存键三份副本取一）
+    utils/security/airy_sha256.c
+    utils/security/airy_b64url.c
+    utils/security/airy_secret.c
     # 0c A 类直搬：跨进程服务发现全家族（g14 补完 P0.17 phase 4 半程迁移，
     # daemons src/discovery 权威实现落位，符号经 airy_common 提供）
     utils/sd/service_discovery.c
