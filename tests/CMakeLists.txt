@@ -77,6 +77,9 @@ set(UNIT_TEST_SOURCES
     unit/test_trace.c
     # 子进程等待墙钟回归（0.1.21 §45.23 P0-1：早退不烧预算、超时按 deadline）
     unit/test_process_wait.c
+    # 共享密码机制件（g48 R6）：SHA-256/HMAC 已知向量、流式一致性、
+    # hex/base64url 往返与拒解、密钥 env 派生、令牌签名/篡改拒验
+    unit/test_security.c
 )
 
 # 任务检查点读回（g48 R6：save→load 往返一致、损坏/篡改拒载、
