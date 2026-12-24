@@ -12,7 +12,11 @@
 #include "unified_metrics.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include "airy_memory.h"
+#include "string_compat.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -28,7 +32,21 @@
 #include <mach/mach.h>
 #include <malloc/malloc.h>
 #else
-#include <malloc.h>
+/* 合规严格模式 poison 了 malloc.h 中的声明，按 glibc 稳定 ABI 声明
+ * mallinfo2，与 airy_mem_block_size 使用 malloc_usable_size 的方式一致。 */
+struct airy_mallinfo2 {
+    size_t arena;
+    size_t ordblks;
+    size_t smblks;
+    size_t hblks;
+    size_t hblkhd;
+    size_t usmblks;
+    size_t fsmblks;
+    size_t uordblks;
+    size_t fordblks;
+    size_t keepcost;
+};
+extern struct airy_mallinfo2 mallinfo2(void);
 #endif
 #endif
 
@@ -88,10 +106,21 @@ static double proc_rss_bytes(void)
     FILE *f = fopen("/proc/self/statm", "r");
     if (!f)
         return 0.0;
-    long rss = 0;
+    char buf[128];
     double value = 0.0;
-    if (fscanf(f, "%*s %ld", &rss) == 1 && rss > 0)
-        value = (double)rss * (double)sysconf(_SC_PAGESIZE);
+    if (fgets(buf, sizeof(buf), f)) {
+        char *p = buf;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n')
+            p++;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        char *num = p;
+        unsigned long rss = strtoul(p, &p, 10);
+        if (p != num && rss > 0)
+            value = (double)rss * (double)sysconf(_SC_PAGESIZE);
+    }
     fclose(f);
     return value;
 #endif
@@ -109,7 +138,7 @@ static double proc_heap_bytes(void)
     malloc_zone_statistics(malloc_default_zone(), &st);
     return (double)st.size_in_use;
 #elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
-    struct mallinfo2 mi = mallinfo2();
+    struct airy_mallinfo2 mi = mallinfo2();
     return (double)mi.uordblks;
 #else
     return 0.0;
@@ -153,7 +182,7 @@ static double proc_threads(void)
     if (snap == INVALID_HANDLE_VALUE)
         return 0.0;
     THREADENTRY32 te;
-    memset(&te, 0, sizeof(te));
+    AIRY_MEMSET(&te, 0, sizeof(te));
     te.dwSize = sizeof(te);
     DWORD pid = GetCurrentProcessId();
     double count = 0.0;
@@ -182,8 +211,17 @@ static double proc_threads(void)
     char line[256];
     double threads = 0.0;
     while (fgets(line, sizeof(line), f)) {
-        if (sscanf(line, "Threads: %lf", &threads) == 1)
-            break;
+        if (strncmp(line, "Threads:", 8) == 0) {
+            char *p = line + 8;
+            while (*p == ' ' || *p == '\t')
+                p++;
+            char *end = NULL;
+            double v = strtod(p, &end);
+            if (end != p && v >= 0.0) {
+                threads = v;
+                break;
+            }
+        }
     }
     fclose(f);
     return threads;
@@ -205,7 +243,7 @@ static double proc_pool_util(void)
         return (double)st.size_in_use / (double)st.size_allocated;
     return 0.0;
 #elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
-    struct mallinfo2 mi = mallinfo2();
+    struct airy_mallinfo2 mi = mallinfo2();
     size_t total = mi.uordblks + mi.fordblks;
     if (total > 0)
         return (double)mi.uordblks / (double)total;
@@ -221,16 +259,19 @@ static double proc_oom_events(void)
     FILE *f = fopen("/proc/vmstat", "r");
     if (!f)
         return 0.0;
-    char key[64];
+    char line[256];
     double value = 0.0;
-    while (fscanf(f, "%63s %lf", key, &value) == 2) {
-        if (strcmp(key, "oom_kill") == 0) {
-            fclose(f);
-            return value;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "oom_kill ", 9) == 0) {
+            char *end = NULL;
+            double v = strtod(line + 9, &end);
+            if (end != line + 9 && v >= 0.0)
+                value = v;
+            break;
         }
     }
     fclose(f);
-    return 0.0;
+    return value;
 #else
     return 0.0;
 #endif
@@ -240,7 +281,7 @@ int um_sample_proc(um_proc_sample_t *out)
 {
     if (!out)
         return -1;
-    memset(out, 0, sizeof(*out));
+    AIRY_MEMSET(out, 0, sizeof(*out));
     if (!g_proc_started) {
         g_proc_start_s = proc_now_s();
         g_proc_started = 1;
