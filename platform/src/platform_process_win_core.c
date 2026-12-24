@@ -260,6 +260,15 @@ int airy_process_run_capture_ex(const char *executable, char *const argv[], char
     return timed_out ? -2 : (int)exit_code;
 }
 
+int airy_run_proc(const char *executable, char *const argv[],
+                  const airy_process_opt_t *opt, uint32_t timeout_ms,
+                  char *output, size_t output_size, airy_cancel_token_t *cancel_token)
+{
+    (void)opt;
+    return airy_process_run_capture_ex(executable, argv, NULL, timeout_ms,
+                                       output, output_size, cancel_token);
+}
+
 int airy_process_spawn(const char *executable, char *const argv[],
                        const airy_process_opt_t *opt, airy_process_info_t *proc)
 {

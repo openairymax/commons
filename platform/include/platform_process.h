@@ -269,6 +269,12 @@ typedef struct {
 int airy_process_spawn(const char *executable, char *const argv[],
                        const airy_process_opt_t *opt, airy_process_info_t *proc);
 
+/* 带选项的捕获执行：合并 stdout/stderr，支持 working_dir 与原生沙箱。
+ * 超时/取消/启动失败返回值与 airy_process_run_capture_ex 一致。 */
+int airy_run_proc(const char *executable, char *const argv[],
+                  const airy_process_opt_t *opt, uint32_t timeout_ms,
+                  char *output, size_t output_size, airy_cancel_token_t *cancel_token);
+
 /**
  * @brief Reap a spawned process and decode its exit status
  *
