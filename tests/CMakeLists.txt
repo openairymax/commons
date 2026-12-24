@@ -10,6 +10,8 @@ set(COMMONS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 # 测试源文件
 set(UNIT_TEST_SOURCES
     unit/test_platform.c
+    # 选项化捕获执行（0.1.21 沙箱接线）：输出/工作目录/超时/取消四态
+    unit/test_platform_run.c
     # 时间服务：逻辑墙钟 / 时区 / SNTP 校对 / 周期同步（2026-08-30）
     unit/test_platform_time.c
     # 加速器能力探测（0.1.21 B-0）：归类/虚拟排除/三值完备/可重复
