@@ -24,6 +24,9 @@
  * poisoned identifier。头卫保证 pre-include 无副作用。 */
 #if defined(__APPLE__)
 #include <mach/mach.h>
+/* malloc/malloc.h 在 ARM64 头链中同样引用 malloc/free 声明，需先行解析，
+ * 否则 metrics_proc 等翻译单元在 poison 之后包含它必然失败。 */
+#include <malloc/malloc.h>
 #endif
 /* 同理必须先于 poison 拉入 OpenSSL 的 bio.h：OpenSSL 3.0.x 的
  * BIO_meth_set_gets() 原型以 gets 作为形参名（3.5 起才改名），
