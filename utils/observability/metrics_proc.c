@@ -50,7 +50,7 @@ static double proc_now_s(void)
 #endif
 }
 
-static double proc_cpu_seconds(void)
+static double proc_cpu_s(void)
 {
 #ifdef _WIN32
     FILETIME create, exit, kernel, user;
@@ -245,7 +245,7 @@ int um_sample_proc(um_proc_sample_t *out)
         g_proc_start_s = proc_now_s();
         g_proc_started = 1;
     }
-    out->cpu_seconds = proc_cpu_seconds();
+    out->cpu_seconds = proc_cpu_s();
     out->rss_bytes = proc_rss_bytes();
     out->heap_bytes = proc_heap_bytes();
     out->open_fds = proc_open_fds();
