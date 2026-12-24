@@ -89,7 +89,16 @@ set(SOURCES
     # 字符串键值编解码与字符串型缓存入口（G24 拆分：与引擎的变更驱动不同）
     utils/cache/cache_string.c
     utils/compat/compat.c
-    # POSIX ERE engine for Windows (no <regex.h>); compiled everywhere so
+    # POSIX ERE engine for Windows (no <regex.h>)
+
+if(ENABLE_COVERAGE)
+    # fork 子进程在 exec 前仅允许异步信号安全调用：关闭进程派生原语的覆盖率插桩，
+    # 避免编译器 gcov 运行时在子进程内 dump 计数（写入沙箱外路径失败时会把诊断输出
+    # 混入被捕获的 stderr）；覆盖率仍由父进程与其余翻译单元正常采集。
+    set_source_files_properties(platform/src/platform_process.c PROPERTIES
+        COMPILE_OPTIONS "-fno-profile-arcs;-fno-test-coverage")
+endif()
+; compiled everywhere so
     # the engine itself is unit-tested on Linux too. POSIX callers use the
     # system <regex.h> via airy_regex.h and never call airy_re_* symbols.
     utils/compat/airy_regex.c
