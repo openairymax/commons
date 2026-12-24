@@ -109,6 +109,7 @@ AIRY_API char *um_export_prometheus_module(const char *module_name)
         AIRY_ERROR_NULL(AIRY_ERR_UNKNOWN, "validation failed");
     }
 
+    um_update_default_metrics();
     airy_mtx_lock(&st->mutex);
 
     size_t buf_size = 8192;
@@ -218,6 +219,7 @@ AIRY_API char *um_export_json(void)
         AIRY_ERROR_NULL(AIRY_ERR_UNKNOWN, "validation failed");
     }
 
+    um_update_default_metrics();
     airy_mtx_lock(&st->mutex);
 
     size_t buf_size = 8192;
