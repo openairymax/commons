@@ -23,7 +23,6 @@
 #include "error.h"
 
 #if defined(__APPLE__)
-#include <mach/mach.h>
 #endif
 
 static um_state_t g_um = {0};
@@ -387,50 +386,6 @@ AIRY_API int um_register_default_metrics(void)
                        "Number of active connections", NULL);
 
     return 0;
-}
-
-AIRY_API void um_update_default_metrics(void)
-{
-    if (!g_um.initialized)
-        return;
-
-#ifdef _WIN32
-    MEMORYSTATUSEX ms;
-    ms.dwLength = sizeof(ms);
-    if (GlobalMemoryStatusEx(&ms)) {
-        um_gauge_set("system", "process_memory_bytes", (double)ms.dwMemoryLoad);
-    }
-#elif defined(__APPLE__)
-    /* macOS 无 /proc：用 task_info(TASK_VM_INFO) 取进程常驻内存（resident_size）。
-     * mach/mach.h 声明 task_info；mach_task_self() 为自进程任务端口。 */
-    {
-        mach_msg_type_number_t info_count = TASK_VM_INFO_COUNT;
-        task_vm_info_data_t vm_info;
-        kern_return_t kr = task_info(mach_task_self(), TASK_VM_INFO,
-                                     (task_info_t)&vm_info, &info_count);
-        if (kr == KERN_SUCCESS) {
-            um_gauge_set("system", "process_memory_bytes", (double)vm_info.resident_size);
-        }
-    }
-#else
-    FILE *f = fopen("/proc/self/statm", "r");
-    if (f) {
-        long rss = 0;
-        char line[256];
-        if (fgets(line, sizeof(line), f)) {
-            char *saveptr = NULL;
-            char *tok = strtok_r(line, " \t", &saveptr);
-            tok = strtok_r(NULL, " \t", &saveptr); /* skip first field */
-            if (tok) {
-                rss = strtol(tok, NULL, 10);
-                um_gauge_set("system", "process_memory_bytes", (double)(rss * 4096));
-            }
-        }
-        fclose(f);
-    }
-#endif
-
-    um_increment("system", "process_uptime_seconds", 1);
 }
 
 AIRY_API int um_get_stats(um_stats_t *stats)

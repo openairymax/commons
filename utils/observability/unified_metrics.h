@@ -178,6 +178,24 @@ int um_register_default_metrics(void);
 /** @brief Update the default system metrics. */
 void um_update_default_metrics(void);
 
+/** @brief Snapshot of real process-level counters sampled from the OS. */
+typedef struct {
+    double cpu_seconds;
+    double rss_bytes;
+    double heap_bytes;
+    double open_fds;
+    double threads;
+    double uptime_seconds;
+    double pool_utilization;
+    double oom_events;
+} um_proc_sample_t;
+
+/**
+ * @brief Sample real process counters from the host OS.
+ * @param out [out] Filled sample; returns 0 on success, non-zero on invalid arg.
+ */
+int um_sample_proc(um_proc_sample_t *out);
+
 
 /**
  * @brief Get unified-metrics statistics.

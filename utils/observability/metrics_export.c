@@ -46,6 +46,40 @@ static int sanitize_prom_name(const char *in, char *out, size_t out_size)
     return (j > 0) ? 0 : AIRY_ERR_INVALID_PARAM;
 }
 
+static const char *prom_name(const char *module_name, const char *safe_name, char *prefixed,
+                             size_t prefixed_size)
+{
+    if (strncmp(safe_name, "airy_", 5) == 0) {
+        snprintf(prefixed, prefixed_size, "%s", safe_name);
+        return prefixed;
+    }
+    snprintf(prefixed, prefixed_size, "airy_%s_%s", module_name, safe_name);
+    return prefixed;
+}
+
+static void prom_labels(const char *labels, char *out, size_t out_size)
+{
+    out[0] = '\0';
+    if (!labels || !labels[0])
+        return;
+    if (strchr(labels, '=')) {
+        snprintf(out, out_size, "%s", labels);
+        return;
+    }
+    size_t used = 0;
+    const char *p = labels;
+    while (*p && used + 8 < out_size) {
+        const char *comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (used > 0)
+            used += (size_t)snprintf(out + used, out_size - used, ",");
+        used += (size_t)snprintf(out + used, out_size - used, "%.*s=\"\"", (int)len, p);
+        if (!comma)
+            break;
+        p = comma + 1;
+    }
+}
+
 static const char *metric_type_string(um_metric_type_t type)
 {
     switch (type) {
@@ -133,19 +167,21 @@ AIRY_API char *um_export_prometheus_module(const char *module_name)
             if (sanitize_prom_name(entry->name, safe_name, sizeof(safe_name)) != 0)
                 continue;
 
-            snprintf(prefixed_name, sizeof(prefixed_name), "airy_%s_%s", mod->module_name,
-                     safe_name);
+            const char *export_name =
+                prom_name(mod->module_name, safe_name, prefixed_name, sizeof(prefixed_name));
 
             if (entry->help[0]) {
-                PAPPEND("# HELP %s %s\n", prefixed_name, entry->help);
+                PAPPEND("# HELP %s %s\n", export_name, entry->help);
             }
-            PAPPEND("# TYPE %s %s\n", prefixed_name, metric_type_string(entry->type));
+            PAPPEND("# TYPE %s %s\n", export_name, metric_type_string(entry->type));
 
-            if (entry->labels[0]) {
-                PAPPEND("%s{%s,module=\"%s\",instance=\"%s\"}", prefixed_name, entry->labels,
+            char labelbuf[256];
+            prom_labels(entry->labels, labelbuf, sizeof(labelbuf));
+            if (labelbuf[0]) {
+                PAPPEND("%s{%s,module=\"%s\",instance=\"%s\"}", export_name, labelbuf,
                         mod->module_name, mod->instance_id);
             } else {
-                PAPPEND("%s{module=\"%s\",instance=\"%s\"}", prefixed_name, mod->module_name,
+                PAPPEND("%s{module=\"%s\",instance=\"%s\"}", export_name, mod->module_name,
                         mod->instance_id);
             }
 
