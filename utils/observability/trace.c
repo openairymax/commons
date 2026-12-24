@@ -88,6 +88,37 @@ static void free_events(trace_event_t *head)
     }
 }
 
+/* Caller holds g_trace_state.mutex. Reclaim the oldest completed span so a
+ * long-running daemon keeps recording recent traces instead of permanently
+ * dropping every span once the cap is reached. */
+static int trace_reclaim_locked(void)
+{
+    airy_trace_span_t *prev = NULL;
+    airy_trace_span_t *cur = g_trace_state.head;
+    while (cur) {
+        airy_mtx_lock(&cur->mutex);
+        int finished = atomic_load(&cur->status) != 0;
+        airy_mtx_unlock(&cur->mutex);
+        if (finished) {
+            if (prev)
+                prev->next = cur->next;
+            else
+                g_trace_state.head = cur->next;
+            if (g_trace_state.tail == cur)
+                g_trace_state.tail = prev;
+            free_events(cur->events);
+            airy_mtx_destroy(&cur->mutex);
+            AIRY_FREE(cur);
+            if (g_trace_state.span_count > 0)
+                g_trace_state.span_count--;
+            return 1;
+        }
+        prev = cur;
+        cur = cur->next;
+    }
+    return 0;
+}
+
 airy_trace_span_t *airy_trace_begin(const char *name, const char *parent_id)
 {
     if (!name) {
@@ -135,8 +166,9 @@ airy_trace_span_t *airy_trace_begin(const char *name, const char *parent_id)
 
     airy_mtx_lock(&g_trace_state.mutex);
 
-    /* 热路径埋点必须可长期运行：超过上限时丢弃新 span，避免无界增长。 */
-    if (g_trace_state.span_count >= MAX_SPANS) {
+    /* 热路径埋点必须可长期运行：达到上限先回收最旧的已结束 span，
+     * 仅当全部在途时丢弃新 span，保证有界且不永久失明。 */
+    if (g_trace_state.span_count >= MAX_SPANS && !trace_reclaim_locked()) {
         airy_mtx_unlock(&g_trace_state.mutex);
         airy_mtx_destroy(&span->mutex);
         AIRY_FREE(span);
