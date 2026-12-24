@@ -114,7 +114,7 @@ int main(void)
 #else
 int main(void)
 {
-    printf("=== airy_run_proc tests skipped on Windows ===\n");
+    printf("SKIP: airy_run_proc tests not applicable on Windows\n");
     return 0;
 }
 #endif
