@@ -130,8 +130,7 @@ airy_err_class_t airy_err_class_of(airy_err_t code)
 int airy_err_json_put(cJSON *parent, airy_err_class_t cls, airy_err_t code,
                       const char *diag, const cJSON *ctx)
 {
-    cJSON *obj;
-    cJSON *dup;
+    cJSON *obj, *dup;
 
     if (parent == NULL)
         return -1;
@@ -169,8 +168,7 @@ int airy_err_json_get(const cJSON *errobj, airy_err_class_t *out_cls,
                       airy_err_t *out_code, char *diag_buf, size_t diag_cap,
                       const cJSON **out_ctx)
 {
-    const cJSON *err;
-    const cJSON *item;
+    const cJSON *err, *item;
 
     if (!cJSON_IsObject(errobj))
         return -1;
