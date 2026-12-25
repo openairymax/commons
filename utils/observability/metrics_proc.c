@@ -89,6 +89,61 @@ static double proc_cpu_s(void)
 #endif
 }
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+static double linux_rss(void)
+{
+    FILE *f = fopen("/proc/self/statm", "r");
+    char buf[128];
+    char *p;
+    char *num;
+    unsigned long rss;
+    double value = 0.0;
+
+    if (!f)
+        return 0.0;
+    if (fgets(buf, sizeof(buf), f)) {
+        p = buf;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n')
+            p++;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        num = p;
+        rss = strtoul(p, &p, 10);
+        if (p != num && rss > 0)
+            value = (double)rss * (double)sysconf(_SC_PAGESIZE);
+    }
+    fclose(f);
+    return value;
+}
+
+static double linux_threads(void)
+{
+    FILE *f = fopen("/proc/self/status", "r");
+    char line[256];
+    double threads = 0.0;
+
+    if (!f)
+        return 0.0;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "Threads:", 8) != 0)
+            continue;
+        char *p = line + 8;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        char *end = NULL;
+        double v = strtod(p, &end);
+        if (end != p && v >= 0.0) {
+            threads = v;
+            break;
+        }
+    }
+    fclose(f);
+    return threads;
+}
+#endif
+
 static double proc_rss_bytes(void)
 {
 #ifdef _WIN32
@@ -103,26 +158,7 @@ static double proc_rss_bytes(void)
         return (double)vm.resident_size;
     return 0.0;
 #else
-    FILE *f = fopen("/proc/self/statm", "r");
-    if (!f)
-        return 0.0;
-    char buf[128];
-    double value = 0.0;
-    if (fgets(buf, sizeof(buf), f)) {
-        char *p = buf;
-        while (*p == ' ' || *p == '\t')
-            p++;
-        while (*p && *p != ' ' && *p != '\t' && *p != '\n')
-            p++;
-        while (*p == ' ' || *p == '\t')
-            p++;
-        char *num = p;
-        unsigned long rss = strtoul(p, &p, 10);
-        if (p != num && rss > 0)
-            value = (double)rss * (double)sysconf(_SC_PAGESIZE);
-    }
-    fclose(f);
-    return value;
+    return linux_rss();
 #endif
 }
 
@@ -179,13 +215,14 @@ static double proc_threads(void)
 {
 #ifdef _WIN32
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 te;
+    DWORD pid;
+    double count = 0.0;
     if (snap == INVALID_HANDLE_VALUE)
         return 0.0;
-    THREADENTRY32 te;
     AIRY_MEMSET(&te, 0, sizeof(te));
     te.dwSize = sizeof(te);
-    DWORD pid = GetCurrentProcessId();
-    double count = 0.0;
+    pid = GetCurrentProcessId();
     if (Thread32First(snap, &te)) {
         do {
             if (te.th32OwnerProcessID == pid)
@@ -205,26 +242,7 @@ static double proc_threads(void)
                   sizeof(thread_act_t) * (vm_size_t)count);
     return (double)count;
 #else
-    FILE *f = fopen("/proc/self/status", "r");
-    if (!f)
-        return 0.0;
-    char line[256];
-    double threads = 0.0;
-    while (fgets(line, sizeof(line), f)) {
-        if (strncmp(line, "Threads:", 8) == 0) {
-            char *p = line + 8;
-            while (*p == ' ' || *p == '\t')
-                p++;
-            char *end = NULL;
-            double v = strtod(p, &end);
-            if (end != p && v >= 0.0) {
-                threads = v;
-                break;
-            }
-        }
-    }
-    fclose(f);
-    return threads;
+    return linux_threads();
 #endif
 }
 
