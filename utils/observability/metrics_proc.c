@@ -299,7 +299,7 @@ int um_sample_proc(um_proc_sample_t *out)
     return 0;
 }
 
-void um_update_default_metrics(void)
+AIRY_API void um_update_default_metrics(void)
 {
     um_proc_sample_t sample;
     if (um_sample_proc(&sample) != 0)
