@@ -62,8 +62,9 @@ static void test_class_of(void)
     assert(airy_err_class_of(AIRY_ERR_SVC_STOPPED) == AIRY_ERR_CLASS_TRANSPORT);
     assert(airy_err_class_of(AIRY_ERR_SVC_DEPENDENCY) == AIRY_ERR_CLASS_TRANSPORT);
     assert(airy_err_class_of(AIRY_ERR_SVC_HEALTH) == AIRY_ERR_CLASS_TRANSPORT);
-    assert(airy_err_class_of(AIRY_ERR_LLM_NO_PROVIDER) == AIRY_ERR_CLASS_TRANSPORT);
+    assert(airy_err_class_of(AIRY_ERR_LLM_NO_PROVIDER) == AIRY_ERR_CLASS_CONFIG);
     assert(airy_err_class_of(AIRY_ERR_LLM_PROVIDER_FAIL) == AIRY_ERR_CLASS_TRANSPORT);
+    assert(airy_err_class_of(AIRY_ERR_LLM_BACKEND_UNCONFIGURED) == AIRY_ERR_CLASS_CONFIG);
     assert(airy_err_class_of(AIRY_ERR_LLM_RATE_LIMIT) == AIRY_ERR_CLASS_TRANSPORT);
     assert(airy_err_class_of(AIRY_ERR_PROTOCOL) == AIRY_ERR_CLASS_TRANSPORT);
     assert(airy_err_class_of(AIRY_ERR_CHECKSUM) == AIRY_ERR_CLASS_TRANSPORT);
