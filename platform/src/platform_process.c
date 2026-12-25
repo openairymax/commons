@@ -301,27 +301,33 @@ static int posix_cycle(airy_process_info_t *proc, airy_cancel_token_t *tok,
     return 1;
 }
 
+static int posix_capture(airy_process_info_t *proc, uint32_t timeout_ms,
+                         airy_cancel_token_t *cancel_token, char *output,
+                         size_t output_size)
+{
+    size_t offset = 0;
+    uint64_t deadline_ms = (timeout_ms > 0) ? airy_time_ms() + (uint64_t)timeout_ms : 0;
+    int timed_out = 0;
+    int status = -1;
+
+    airy_cap_seal(output, output_size, 0);
+    while (posix_cycle(proc, cancel_token, deadline_ms, &timed_out,
+                       &offset, output, output_size, &status))
+        ;
+    airy_process_close_pipes(proc);
+    airy_cap_seal(output, output_size, offset);
+    return timed_out ? -2 : status;
+}
+
 int airy_process_run_capture_ex(const char *executable, char *const argv[], char *const envp[],
                                 uint32_t timeout_ms, char *output, size_t output_size,
                                 airy_cancel_token_t *cancel_token)
 {
     airy_process_info_t proc;
-    size_t offset = 0;
-    uint64_t deadline_ms;
-    int timed_out = 0;
-    int status = -1;
 
     if (airy_process_start(executable, argv, envp, &proc) != 0)
         return AIRY_ERR_EXEC_FAIL;
-    airy_cap_seal(output, output_size, 0);
-    deadline_ms = (timeout_ms > 0) ? airy_time_ms() + (uint64_t)timeout_ms : 0;
-
-    while (posix_cycle(&proc, cancel_token, deadline_ms, &timed_out,
-                       &offset, output, output_size, &status))
-        ;
-    airy_process_close_pipes(&proc);
-    airy_cap_seal(output, output_size, offset);
-    return timed_out ? -2 : status;
+    return posix_capture(&proc, timeout_ms, cancel_token, output, output_size);
 }
 
 int airy_run_proc(const char *executable, char *const argv[],
@@ -329,28 +335,17 @@ int airy_run_proc(const char *executable, char *const argv[],
                   char *output, size_t output_size, airy_cancel_token_t *cancel_token)
 {
     airy_process_opt_t run_opt;
+    airy_process_info_t proc;
+
     AIRY_MEMSET(&run_opt, 0, sizeof(run_opt));
     if (opt)
         run_opt = *opt;
     run_opt.redirect_stdin = 0;
     run_opt.redirect_stdout = 1;
     run_opt.redirect_stderr = 1;
-
-    airy_process_info_t proc;
-    size_t offset = 0;
-    uint64_t deadline_ms;
-    int timed_out = 0;
-    int status = -1;
     if (airy_process_spawn(executable, argv, &run_opt, &proc) != 0)
         return AIRY_ERR_EXEC_FAIL;
-    airy_cap_seal(output, output_size, 0);
-    deadline_ms = (timeout_ms > 0) ? airy_time_ms() + (uint64_t)timeout_ms : 0;
-    while (posix_cycle(&proc, cancel_token, deadline_ms, &timed_out,
-                       &offset, output, output_size, &status))
-        ;
-    airy_process_close_pipes(&proc);
-    airy_cap_seal(output, output_size, offset);
-    return timed_out ? -2 : status;
+    return posix_capture(&proc, timeout_ms, cancel_token, output, output_size);
 }
 
 int airy_process_spawn(const char *executable, char *const argv[],
