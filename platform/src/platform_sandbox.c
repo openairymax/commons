@@ -122,6 +122,33 @@ static const char *const k_sb_mac_ro[] = {
 /* macOS 原生隔离：seatbelt 默认拒绝，按配置放开只读基线、读写路径与网络。
  * 与 Linux Landlock/seccomp 语义对齐：global_read=1 时全盘只读，否则仅
  * 系统目录 + ro/rw 白名单可读；写权限只授予 rw_paths 及 /dev/null 等。 */
+static int sb_mac_read(char *prof, size_t cap, size_t *off,
+                       const airy_native_sandbox_t *sb)
+{
+    if (sb->global_read)
+        return sb_mac_fmt(prof, cap, off, "(allow file-read* (subpath \"/\"))\n");
+    if (sb_mac_fmt(prof, cap, off, "(allow file-read*") != 0 ||
+        sb_mac_paths(prof, cap, off, k_sb_mac_ro, 0) != 0 ||
+        sb_mac_paths(prof, cap, off, sb->ro_paths, 0) != 0 ||
+        sb_mac_paths(prof, cap, off, sb->rw_paths, 0) != 0 ||
+        sb_mac_fmt(prof, cap, off, ")\n") != 0)
+        return -1;
+    return 0;
+}
+
+static int sb_mac_write(char *prof, size_t cap, size_t *off,
+                        const airy_native_sandbox_t *sb)
+{
+    if (sb_mac_fmt(prof, cap, off, "(allow file-write*") != 0 ||
+        sb_mac_paths(prof, cap, off, sb->rw_paths, 1) != 0 ||
+        sb_mac_fmt(prof, cap, off,
+                   " (literal \"/dev/null\") (literal \"/dev/stdout\")"
+                   " (literal \"/dev/stderr\") (literal \"/dev/tty\")"
+                   " (subpath \"/private/tmp\") (subpath \"/private/var/folders\"))\n") != 0)
+        return -1;
+    return 0;
+}
+
 static int sb_mac_apply(const airy_native_sandbox_t *sb)
 {
     char prof[4096];
@@ -129,35 +156,15 @@ static int sb_mac_apply(const airy_native_sandbox_t *sb)
     if (sb_mac_fmt(prof, sizeof(prof), &off,
                    "(version 1)\n(deny default)\n(allow process-fork)\n"
                    "(allow process-exec*)\n(allow signal (target self))\n"
-                   "(allow sysctl-read)\n(allow mach-lookup)\n") != 0) {
+                   "(allow sysctl-read)\n(allow mach-lookup)\n") != 0)
         return -1;
-    }
-    if (sb->global_read) {
-        if (sb_mac_fmt(prof, sizeof(prof), &off,
-                       "(allow file-read* (subpath \"/\"))\n") != 0) {
-            return -1;
-        }
-    } else {
-        if (sb_mac_fmt(prof, sizeof(prof), &off, "(allow file-read*") != 0 ||
-            sb_mac_paths(prof, sizeof(prof), &off, k_sb_mac_ro, 0) != 0 ||
-            sb_mac_paths(prof, sizeof(prof), &off, sb->ro_paths, 0) != 0 ||
-            sb_mac_paths(prof, sizeof(prof), &off, sb->rw_paths, 0) != 0 ||
-            sb_mac_fmt(prof, sizeof(prof), &off, ")\n") != 0) {
-            return -1;
-        }
-    }
-    if (sb_mac_fmt(prof, sizeof(prof), &off, "(allow file-write*") != 0 ||
-        sb_mac_paths(prof, sizeof(prof), &off, sb->rw_paths, 1) != 0 ||
-        sb_mac_fmt(prof, sizeof(prof), &off,
-                   " (literal \"/dev/null\") (literal \"/dev/stdout\")"
-                   " (literal \"/dev/stderr\") (literal \"/dev/tty\")"
-                   " (subpath \"/private/tmp\") (subpath \"/private/var/folders\"))\n") != 0) {
+    if (sb_mac_read(prof, sizeof(prof), &off, sb) != 0)
         return -1;
-    }
+    if (sb_mac_write(prof, sizeof(prof), &off, sb) != 0)
+        return -1;
     if (!sb->deny_network &&
-        sb_mac_fmt(prof, sizeof(prof), &off, "(allow network*)\n") != 0) {
+        sb_mac_fmt(prof, sizeof(prof), &off, "(allow network*)\n") != 0)
         return -1;
-    }
     char *err = NULL;
     if (sandbox_init(prof, 0, &err) != 0) {
         AIRY_LOG_ERROR("native sandbox: seatbelt init failed: %s",

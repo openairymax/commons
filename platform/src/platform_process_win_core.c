@@ -278,6 +278,49 @@ int airy_run_proc(const char *executable, char *const argv[],
                                        output, output_size, cancel_token);
 }
 
+/* 沙箱启用时先以挂起态创建，加入作业对象后再恢复运行；作业对象关闭
+ * 即终止全部子进程，避免逃逸后残留。未启用沙箱时 job 为空且 flags 不变。 */
+static int win_job_init(const airy_process_opt_t *opt, DWORD *flags, HANDLE *job)
+{
+    *job = NULL;
+    if (!opt || !opt->sandbox || !opt->sandbox->enabled)
+        return 0;
+    HANDLE j = CreateJobObjectA(NULL, NULL);
+    if (!j)
+        return -1;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+    AIRY_MEMSET(&li, 0, sizeof(li));
+    li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(j, JobObjectExtendedLimitInformation, &li, sizeof(li))) {
+        CloseHandle(j);
+        return -1;
+    }
+    *job = j;
+    *flags |= CREATE_SUSPENDED;
+    return 0;
+}
+
+static BOOL win_proc_launch(const char *cmdline, char *env_block, const char *workdir,
+                            STARTUPINFOA *si, DWORD flags, HANDLE *job,
+                            PROCESS_INFORMATION *pi)
+{
+    BOOL ok = CreateProcessA(NULL, (LPSTR)cmdline, NULL, NULL, TRUE, flags, env_block,
+                             workdir, si, pi);
+    if (env_block)
+        free(env_block);
+    if (ok && *job && !AssignProcessToJobObject(*job, pi->hProcess)) {
+        TerminateProcess(pi->hProcess, 1);
+        CloseHandle(pi->hProcess);
+        CloseHandle(pi->hThread);
+        CloseHandle(*job);
+        *job = NULL;
+        ok = FALSE;
+    }
+    if (ok && *job)
+        ResumeThread(pi->hThread);
+    return ok;
+}
+
 int airy_process_spawn(const char *executable, char *const argv[],
                        const airy_process_opt_t *opt, airy_process_info_t *proc)
 {
@@ -313,52 +356,22 @@ int airy_process_spawn(const char *executable, char *const argv[],
     PROCESS_INFORMATION pi;
     AIRY_MEMSET(&pi, 0, sizeof(pi));
     const char *workdir = (opt && opt->working_dir) ? opt->working_dir : NULL;
-    /* 沙箱启用时先以挂起态创建，加入作业对象后再恢复运行；作业对象关闭
-     * 即终止全部子进程，避免逃逸后残留。 */
     HANDLE job = NULL;
     DWORD flags = CREATE_NO_WINDOW;
-    if (opt && opt->sandbox && opt->sandbox->enabled) {
-        job = CreateJobObjectA(NULL, NULL);
-        if (job) {
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
-            AIRY_MEMSET(&li, 0, sizeof(li));
-            li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li,
-                                         sizeof(li))) {
-                CloseHandle(job);
-                job = NULL;
-            }
-        }
-        if (!job) {
-            if (env_block)
-                free(env_block);
-            airy_pp_close(in_pipe);
-            airy_pp_close(out_pipe);
-            airy_pp_close(err_pipe);
-            return AIRY_ERR_EXEC_FAIL;
-        }
-        flags |= CREATE_SUSPENDED;
+    if (win_job_init(opt, &flags, &job) != 0) {
+        if (env_block)
+            free(env_block);
+        airy_pp_close(in_pipe);
+        airy_pp_close(out_pipe);
+        airy_pp_close(err_pipe);
+        return AIRY_ERR_EXEC_FAIL;
     }
-    BOOL ok = CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, flags, env_block, workdir,
-                             &si, &pi);
-    if (env_block)
-        free(env_block);
+    BOOL ok = win_proc_launch(cmdline, env_block, workdir, &si, flags, &job, &pi);
 
     /* Child ends are owned by the child now; parent keeps only its ends */
     airy_pipe_close(&in_pipe[0]);
     airy_pipe_close(&out_pipe[1]);
     airy_pipe_close(&err_pipe[1]);
-
-    if (ok && job && !AssignProcessToJobObject(job, pi.hProcess)) {
-        TerminateProcess(pi.hProcess, 1);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
-        CloseHandle(job);
-        job = NULL;
-        ok = FALSE;
-    }
-    if (ok && job)
-        ResumeThread(pi.hThread);
 
     if (!ok) {
         if (job)
