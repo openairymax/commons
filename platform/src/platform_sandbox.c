@@ -22,7 +22,7 @@ void airy_native_sandbox_init(airy_native_sandbox_t *sb)
 {
     if (!sb)
         return;
-    memset(sb, 0, sizeof(*sb));
+    AIRY_MEMSET(sb, 0, sizeof(*sb));
     sb->global_read = 1; /* 默认 "/" 只读基线（历史行为兼容） */
 }
 
