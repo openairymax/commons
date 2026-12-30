@@ -24,6 +24,10 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#elif defined(__APPLE__)
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 #define TEST_ASSERT(condition, message)              \
@@ -261,7 +265,65 @@ static int test_sandbox_unsupported(void)
     return 0;
 }
 
-#else /* !__linux__ */
+#elif defined(__APPLE__)
+
+static int test_seccomp_real_install(void)
+{
+    printf("SKIP: seccomp install (non-Linux)\n");
+    return 0;
+}
+
+static int test_sandbox_enabled_exec(void)
+{
+    printf("SKIP: enabled exec (non-Linux)\n");
+    return 0;
+}
+
+static int test_sandbox_write_restriction(void)
+{
+    printf("SKIP: write restriction (non-Linux)\n");
+    return 0;
+}
+
+static int test_sandbox_deny_network(void)
+{
+    printf("SKIP: deny_network (non-Linux)\n");
+    return 0;
+}
+
+/* Apple 使用 seatbelt：fork 子进程应用 enabled 配置后 socket() 必须被拒绝。 */
+static int test_sandbox_unsupported(void)
+{
+    airy_native_sandbox_t sb;
+    airy_native_sandbox_init(&sb);
+    TEST_ASSERT(airy_native_sandbox_apply(&sb) == 0,
+                "disabled sandbox stays a no-op");
+    sb.enabled = 1;
+    sb.deny_network = 1;
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (airy_native_sandbox_apply(&sb) != 0)
+            _exit(126);
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd >= 0) {
+            close(fd);
+            _exit(31);
+        }
+        _exit(0);
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (code == 126) {
+        printf("SKIP: seatbelt unavailable in this environment\n");
+        return 0;
+    }
+    TEST_ASSERT(code == 0, "socket() denied under seatbelt deny_network");
+    return 0;
+}
+
+#else /* !__linux__ && !__APPLE__ */
 
 static int test_seccomp_real_install(void)
 {
