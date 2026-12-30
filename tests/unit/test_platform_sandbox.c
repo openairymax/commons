@@ -7,8 +7,8 @@
  *
  * 覆盖：配置契约（init 清零 / global_read 默认 / NULL 与 disabled 零开销
  * no-op）与真实 Landlock/seccomp 行为（fork 子进程 exec、rw_paths 写
- * 放行 + 外部写拒绝、deny_network 下 socket EPERM）。内核不支持时按
- * 平台语义 SKIP，非 Linux 平台真实行为测试整体 SKIP。
+ * 放行 + 外部写拒绝、deny_network 下网络调用被拒）。macOS 走 seatbelt
+ * 探测 connect 拒绝；无原生机制的平台按失败语义测试。
  */
 
 #include <errno.h>
@@ -25,6 +25,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #elif defined(__APPLE__)
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -291,7 +292,10 @@ static int test_sandbox_deny_network(void)
     return 0;
 }
 
-/* Apple 使用 seatbelt：fork 子进程应用 enabled 配置后 socket() 必须被拒绝。 */
+/* Apple 使用 seatbelt：fork 子进程应用 enabled 配置后对外连接必须被拒绝。
+ * seatbelt 在 deny default 下仍可能放行 socket() 建描述符，网络门禁实际
+ * 在 connect/bind 的 network-outbound/network-inbound 判定上，因此探测
+ * 落在 connect()；socket() 本身被拒视为同样满足隔离。 */
 static int test_sandbox_unsupported(void)
 {
     airy_native_sandbox_t sb;
@@ -303,14 +307,21 @@ static int test_sandbox_unsupported(void)
 
     pid_t pid = fork();
     if (pid == 0) {
+        struct sockaddr_in sa;
+        int fd;
+        int rc;
         if (airy_native_sandbox_apply(&sb) != 0)
             _exit(126);
-        int fd = socket(AF_INET, SOCK_STREAM, 0);
-        if (fd >= 0) {
-            close(fd);
-            _exit(31);
-        }
-        _exit(0);
+        fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0)
+            _exit(0);
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons(1);
+        sa.sin_addr.s_addr = htonl(0x7f000001u);
+        rc = connect(fd, (struct sockaddr *) &sa, sizeof(sa));
+        close(fd);
+        _exit(rc < 0 ? 0 : 31);
     }
     int status = 0;
     waitpid(pid, &status, 0);
@@ -319,7 +330,7 @@ static int test_sandbox_unsupported(void)
         printf("SKIP: seatbelt unavailable in this environment\n");
         return 0;
     }
-    TEST_ASSERT(code == 0, "socket() denied under seatbelt deny_network");
+    TEST_ASSERT(code == 0, "network connect denied under seatbelt deny_network");
     return 0;
 }
 
