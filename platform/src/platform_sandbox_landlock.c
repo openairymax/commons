@@ -6,8 +6,8 @@
  * @brief Linux 原生沙箱 Landlock 文件系统规则层。
  *
  * 承接 platform_sandbox.c 拆出的 Landlock 域：UAPI 自备、ABI 探测、
- * 路径规则构建与 restrict_self。seccomp BPF 层仍在 platform_sandbox.c，
- * 两层经内部入口 sb_ll_apply 串联；公共 API 与非 Linux 报告语义不变。
+ * 路径规则构建与 restrict_self。seccomp BPF 层见 platform_sandbox_seccomp.c，
+ * 两层经内部入口 sb_ll_apply / sb_sc_apply 串联。
  */
 
 #if defined(__linux__)

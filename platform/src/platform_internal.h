@@ -153,8 +153,9 @@ static inline void airy_cap_seal(char *output, size_t output_size, size_t off)
         output[off] = '\0';
 }
 
-/* 沙箱 Landlock 域协作：platform_sandbox.c 经此入口挂接
- * platform_sandbox_landlock.c 实现的 Landlock 文件系统规则层。 */
+/* 沙箱 Landlock/seccomp 域协作：platform_sandbox.c 经这些入口挂接
+ * platform_sandbox_landlock.c 与 platform_sandbox_seccomp.c。 */
 int sb_ll_apply(const airy_native_sandbox_t *sb);
+int sb_sc_apply(const airy_native_sandbox_t *sb);
 
 #endif /* AIRY_PLATFORM_INTERNAL_H */

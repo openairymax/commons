@@ -23,6 +23,7 @@ set(SOURCES
     platform/src/platform_pipe.c
     # 子进程沙箱（seccomp / seatbelt）（2026-09 §203 B2）
     platform/src/platform_sandbox.c
+    platform/src/platform_sandbox_seccomp.c
     # 沙箱 Landlock 文件系统规则层（0.1.21 G24 拆件）
     platform/src/platform_sandbox_landlock.c
     # AIRY_HOME 路径体系：解析域（platform_paths.c）与文件系统副作用域
