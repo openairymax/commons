@@ -25,6 +25,15 @@
 #include "platform_internal.h"
 #include "logging_compat.h"
 
+#if defined(__APPLE__)
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#endif
+#include <sandbox.h>
+#include <stdarg.h>
+#include <stdio.h>
+#endif
+
 #if defined(__linux__)
 
 #include <errno.h>
@@ -395,7 +404,137 @@ int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
 
 #endif /* AIRY_HAVE_SECCOMP */
 
-#else /* !__linux__ */
+#elif defined(__APPLE__)
+
+void airy_native_sandbox_init(airy_native_sandbox_t *sb)
+{
+    if (!sb)
+        return;
+    AIRY_MEMSET(sb, 0, sizeof(*sb));
+    sb->global_read = 1;
+}
+
+static int sb_mac_fmt(char *buf, size_t cap, size_t *off, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf + *off, cap - *off, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= cap - *off)
+        return -1;
+    *off += (size_t)n;
+    return 0;
+}
+
+static int sb_mac_quote(char *buf, size_t cap, size_t *off, const char *path)
+{
+    if (sb_mac_fmt(buf, cap, off, "\"") != 0)
+        return -1;
+    for (const char *p = path; *p; p++) {
+        if (*p == '"' || *p == '\\') {
+            if (sb_mac_fmt(buf, cap, off, "\\%c", *p) != 0)
+                return -1;
+        } else if (sb_mac_fmt(buf, cap, off, "%c", *p) != 0) {
+            return -1;
+        }
+    }
+    return sb_mac_fmt(buf, cap, off, "\"");
+}
+
+static int sb_mac_paths(char *buf, size_t cap, size_t *off, const char *const *paths,
+                        int is_write)
+{
+    if (!paths)
+        return 0;
+    for (size_t i = 0; paths[i]; i++) {
+        const char *p = paths[i];
+        if (!p[0])
+            continue;
+        const char *kind = (is_write && strcmp(p, "/dev/null") == 0) ? "literal" : "subpath";
+        if (sb_mac_fmt(buf, cap, off, " (%s ", kind) != 0 ||
+            sb_mac_quote(buf, cap, off, p) != 0 || sb_mac_fmt(buf, cap, off, ")") != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static const char *const k_sb_mac_ro[] = {
+    "/usr", "/bin", "/sbin", "/System", "/Library", "/etc", "/private/etc",
+    "/opt", "/dev", "/private/var/db/dyld", "/tmp", "/private/tmp",
+    "/private/var/folders", NULL,
+};
+
+/* macOS 原生隔离：seatbelt 默认拒绝，按配置放开只读基线、读写路径与网络。
+ * 与 Linux Landlock/seccomp 语义对齐：global_read=1 时全盘只读，否则仅
+ * 系统目录 + ro/rw 白名单可读；写权限只授予 rw_paths 及 /dev/null 等。 */
+static int sb_mac_apply(const airy_native_sandbox_t *sb)
+{
+    char prof[4096];
+    size_t off = 0;
+    if (sb_mac_fmt(prof, sizeof(prof), &off,
+                   "(version 1)\n(deny default)\n(allow process-fork)\n"
+                   "(allow process-exec*)\n(allow signal (target self))\n"
+                   "(allow sysctl-read)\n(allow mach-lookup)\n") != 0) {
+        return -1;
+    }
+    if (sb->global_read) {
+        if (sb_mac_fmt(prof, sizeof(prof), &off,
+                       "(allow file-read* (subpath \"/\"))\n") != 0) {
+            return -1;
+        }
+    } else {
+        if (sb_mac_fmt(prof, sizeof(prof), &off, "(allow file-read*") != 0 ||
+            sb_mac_paths(prof, sizeof(prof), &off, k_sb_mac_ro, 0) != 0 ||
+            sb_mac_paths(prof, sizeof(prof), &off, sb->ro_paths, 0) != 0 ||
+            sb_mac_paths(prof, sizeof(prof), &off, sb->rw_paths, 0) != 0 ||
+            sb_mac_fmt(prof, sizeof(prof), &off, ")\n") != 0) {
+            return -1;
+        }
+    }
+    if (sb_mac_fmt(prof, sizeof(prof), &off, "(allow file-write*") != 0 ||
+        sb_mac_paths(prof, sizeof(prof), &off, sb->rw_paths, 1) != 0 ||
+        sb_mac_fmt(prof, sizeof(prof), &off,
+                   " (literal \"/dev/null\") (literal \"/dev/stdout\")"
+                   " (literal \"/dev/stderr\") (literal \"/dev/tty\")"
+                   " (subpath \"/private/tmp\") (subpath \"/private/var/folders\"))\n") != 0) {
+        return -1;
+    }
+    if (!sb->deny_network &&
+        sb_mac_fmt(prof, sizeof(prof), &off, "(allow network*)\n") != 0) {
+        return -1;
+    }
+    char *err = NULL;
+    if (sandbox_init(prof, 0, &err) != 0) {
+        AIRY_LOG_ERROR("native sandbox: seatbelt init failed: %s",
+                       err ? err : "unknown");
+        if (err)
+            sandbox_free_error(err);
+        return -1;
+    }
+    return 0;
+}
+
+int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
+{
+    if (!sb || !sb->enabled)
+        return 0; /* 默认关闭 / NULL：零开销 no-op */
+    if (sb_mac_apply(sb) != 0) {
+        AIRY_LOG_ERROR("native sandbox: seatbelt profile failed, refusing fail-open");
+        return -1;
+    }
+    return 0;
+}
+
+int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
+                                int default_allow)
+{
+    (void)rules;
+    (void)count;
+    (void)default_allow;
+    return -1; /* 非 Linux 无 seccomp BPF：调用方显式感知不可用 */
+}
+
+#else /* 其他平台（Windows 等）：无内置文件系统隔离原语，fail-closed */
 
 void airy_native_sandbox_init(airy_native_sandbox_t *sb)
 {
@@ -408,13 +547,9 @@ void airy_native_sandbox_init(airy_native_sandbox_t *sb)
 int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
 {
     if (!sb || !sb->enabled)
-        return 0; /* 默认关闭 / NULL：零开销 no-op */
+        return 0;
 
-    /* 非 Linux 没有 Landlock/seccomp 原语。请求隔离时若静默返回 0，调用方
-     * 会误以为边界已生效（fail-open）。macOS 由 seatbelt
-     * （tool_d/os_sandbox_mac.c）、Windows 由作业对象各自承担隔离，本机制
-     * 层必须显式报告“此平台无原生机制”，由调用方改用平台路径或中止。 */
-    AIRY_LOG_ERROR("native sandbox: enabled=1 but Landlock/seccomp unavailable "
+    AIRY_LOG_ERROR("native sandbox: enabled=1 but no native filesystem sandbox "
                    "on this platform");
     return -1;
 }
@@ -425,7 +560,7 @@ int airy_seccomp_install(const airy_seccomp_rule_t *rules, size_t count,
     (void)rules;
     (void)count;
     (void)default_allow;
-    return -1; /* 非 Linux 无 seccomp BPF：调用方显式感知不可用 */
+    return -1;
 }
 
 #endif /* __linux__ */

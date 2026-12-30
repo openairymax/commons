@@ -141,6 +141,7 @@ typedef struct {
      * windows.h here. */
     void *process_handle; /* HANDLE to the child process */
     void *thread_handle; /* HANDLE to the child's primary thread */
+    void *job_handle;    /* 沙箱子进程所属作业对象（NULL 表示未启用） */
 #endif
 } airy_process_info_t;
 

@@ -99,6 +99,7 @@ int airy_process_start(const char *executable, char *const argv[], char *const e
     proc->process_handle = (void *)pi.hProcess;
     proc->thread_handle = (void *)pi.hThread;
     proc->pid = pi.dwProcessId;
+    proc->job_handle = NULL;
 
     return 0;
 }
@@ -131,6 +132,10 @@ int airy_process_wait(airy_process_info_t *proc, uint32_t timeout_ms, int *exit_
         CloseHandle((HANDLE)proc->thread_handle);
         proc->thread_handle = NULL;
     }
+    if (proc->job_handle) {
+        CloseHandle((HANDLE)proc->job_handle);
+        proc->job_handle = NULL;
+    }
     proc->process_handle = NULL;
 
     return 0;
@@ -150,6 +155,10 @@ void airy_process_close_pipes(airy_process_info_t *proc)
     if (proc->thread_handle) {
         CloseHandle((HANDLE)proc->thread_handle);
         proc->thread_handle = NULL;
+    }
+    if (proc->job_handle) {
+        CloseHandle((HANDLE)proc->job_handle);
+        proc->job_handle = NULL;
     }
     if (proc->process_handle) {
         CloseHandle((HANDLE)proc->process_handle);
@@ -304,9 +313,33 @@ int airy_process_spawn(const char *executable, char *const argv[],
     PROCESS_INFORMATION pi;
     AIRY_MEMSET(&pi, 0, sizeof(pi));
     const char *workdir = (opt && opt->working_dir) ? opt->working_dir : NULL;
-    /* CREATE_NO_WINDOW keeps console-flash parity with start/run_capture;
-     * sandbox (opt->sandbox) is a no-op on Windows by design. */
-    BOOL ok = CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, CREATE_NO_WINDOW, env_block, workdir,
+    /* 沙箱启用时先以挂起态创建，加入作业对象后再恢复运行；作业对象关闭
+     * 即终止全部子进程，避免逃逸后残留。 */
+    HANDLE job = NULL;
+    DWORD flags = CREATE_NO_WINDOW;
+    if (opt && opt->sandbox && opt->sandbox->enabled) {
+        job = CreateJobObjectA(NULL, NULL);
+        if (job) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+            AIRY_MEMSET(&li, 0, sizeof(li));
+            li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li,
+                                         sizeof(li))) {
+                CloseHandle(job);
+                job = NULL;
+            }
+        }
+        if (!job) {
+            if (env_block)
+                free(env_block);
+            airy_pp_close(in_pipe);
+            airy_pp_close(out_pipe);
+            airy_pp_close(err_pipe);
+            return AIRY_ERR_EXEC_FAIL;
+        }
+        flags |= CREATE_SUSPENDED;
+    }
+    BOOL ok = CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, flags, env_block, workdir,
                              &si, &pi);
     if (env_block)
         free(env_block);
@@ -316,7 +349,20 @@ int airy_process_spawn(const char *executable, char *const argv[],
     airy_pipe_close(&out_pipe[1]);
     airy_pipe_close(&err_pipe[1]);
 
+    if (ok && job && !AssignProcessToJobObject(job, pi.hProcess)) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        CloseHandle(job);
+        job = NULL;
+        ok = FALSE;
+    }
+    if (ok && job)
+        ResumeThread(pi.hThread);
+
     if (!ok) {
+        if (job)
+            CloseHandle(job);
         airy_pp_close(in_pipe);
         airy_pp_close(out_pipe);
         airy_pp_close(err_pipe);
@@ -325,6 +371,7 @@ int airy_process_spawn(const char *executable, char *const argv[],
 
     proc->process_handle = (void *)pi.hProcess;
     proc->thread_handle = (void *)pi.hThread;
+    proc->job_handle = (void *)job;
     proc->pid = pi.dwProcessId;
     proc->stdin_fd = in_pipe[1];
     proc->stdout_fd = out_pipe[0];
@@ -353,6 +400,10 @@ int airy_process_reap(airy_process_info_t *proc, airy_exit_status_t *status)
 
     CloseHandle(h_process);
     proc->process_handle = NULL;
+    if (proc->job_handle) {
+        CloseHandle((HANDLE)proc->job_handle);
+        proc->job_handle = NULL;
+    }
     if (proc->thread_handle) {
         CloseHandle((HANDLE)proc->thread_handle);
         proc->thread_handle = NULL;
