@@ -16,6 +16,16 @@
 #include "platform_internal.h"
 #include "logging_compat.h"
 
+#include <string.h>
+
+void airy_native_sandbox_init(airy_native_sandbox_t *sb)
+{
+    if (!sb)
+        return;
+    memset(sb, 0, sizeof(*sb));
+    sb->global_read = 1; /* 默认 "/" 只读基线（历史行为兼容） */
+}
+
 #if defined(__APPLE__)
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -26,16 +36,6 @@
 #endif
 
 #if defined(__linux__)
-
-#include <string.h>
-
-void airy_native_sandbox_init(airy_native_sandbox_t *sb)
-{
-    if (!sb)
-        return;
-    AIRY_MEMSET(sb, 0, sizeof(*sb));
-    sb->global_read = 1; /* 默认 "/" 只读基线（历史行为兼容） */
-}
 
 int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
 {
@@ -68,14 +68,6 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
 }
 
 #elif defined(__APPLE__)
-
-void airy_native_sandbox_init(airy_native_sandbox_t *sb)
-{
-    if (!sb)
-        return;
-    AIRY_MEMSET(sb, 0, sizeof(*sb));
-    sb->global_read = 1;
-}
 
 static int sb_mac_fmt(char *buf, size_t cap, size_t *off, const char *fmt, ...)
 {
@@ -189,14 +181,6 @@ int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
 }
 
 #else /* 其他平台（Windows 等）：无内置文件系统隔离原语，fail-closed */
-
-void airy_native_sandbox_init(airy_native_sandbox_t *sb)
-{
-    if (!sb)
-        return;
-    AIRY_MEMSET(sb, 0, sizeof(*sb));
-    sb->global_read = 1;
-}
 
 int airy_native_sandbox_apply(const airy_native_sandbox_t *sb)
 {
