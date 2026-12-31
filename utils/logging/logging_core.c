@@ -301,7 +301,7 @@ static void log_write_core(log_level_t level, const char *module, int line,
     char formatted_buffer[MAX_MESSAGE_LEN * 2];
     size_t formatted_len;
     if (g_logging_state.manager.format == LOG_FORMAT_JSON) {
-        formatted_len = log_internal_format_json(&record, formatted_buffer,
+        formatted_len = log_fmt_json(&record, formatted_buffer,
                                                  sizeof(formatted_buffer));
     } else {
         formatted_len = log_internal_format_message(&record, formatted_buffer,

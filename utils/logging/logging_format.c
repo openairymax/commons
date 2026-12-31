@@ -86,7 +86,7 @@ static int json_esc(char *out, size_t cap, int len, const char *s)
     return len;
 }
 
-size_t log_internal_format_json(const log_record_t *record, char *buffer, size_t buffer_size)
+size_t log_fmt_json(const log_record_t *record, char *buffer, size_t buffer_size)
 {
     if (!record || !buffer || buffer_size == 0)
         return 0;

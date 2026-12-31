@@ -134,7 +134,7 @@ static int test_json_contract(void)
                         .process_id = 4242,
                         .trace_id = "tr-1"};
     char buf[512];
-    size_t n = log_internal_format_json(&rec, buf, sizeof(buf));
+    size_t n = log_fmt_json(&rec, buf, sizeof(buf));
     TEST_ASSERT(n > 0, "JSON formatter must produce output");
     const char *keys[] = {"\"ts\":", "\"level\":\"AUDIT\"", "\"module\":\"sec\\\"mod\"",
                           "\"pid\":4242", "\"msg\":\"line1\\napi_key=x\"",

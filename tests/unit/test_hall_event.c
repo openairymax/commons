@@ -262,7 +262,7 @@ static int test_evt_name(void)
     hall_evt_parts_t parts;
     TEST_ASSERT(hall_evt_parse(out, &parts) == 0, "encoded name parses");
     char decoded[32];
-    TEST_ASSERT(hall_comp_decode(parts.task, parts.task_len, decoded, sizeof(decoded)) == 0,
+    TEST_ASSERT(hall_comp_dec(parts.task, parts.task_len, decoded, sizeof(decoded)) == 0,
                 "encoded task decodes");
     TEST_ASSERT(strcmp(decoded, "a.b") == 0, "dot component round-trips");
     return 0;

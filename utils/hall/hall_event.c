@@ -86,7 +86,7 @@ static int hall_hex_val(char c)
     return -1;
 }
 
-int hall_comp_encode(const char *in, char *out, size_t cap)
+int hall_comp_enc(const char *in, char *out, size_t cap)
 {
     static const char hex[] = "0123456789ABCDEF";
     if (!in || !out || !cap || !in[0])
@@ -112,7 +112,7 @@ int hall_comp_encode(const char *in, char *out, size_t cap)
     return 0;
 }
 
-int hall_comp_decode(const char *in, size_t in_len, char *out, size_t cap)
+int hall_comp_dec(const char *in, size_t in_len, char *out, size_t cap)
 {
     if (!in || !out || !cap)
         return -1;
@@ -153,9 +153,9 @@ int hall_evt_name(char *out, size_t sz, const hall_evt_t *evt)
         !hall_comp_valid(evt->category))
         return -1;
     char enc_t[HALL_EVT_ID_MAX / 2], enc_k[HALL_EVT_ID_MAX / 2], enc_c[HALL_EVT_ID_MAX / 2];
-    if (hall_comp_encode(evt->tenant, enc_t, sizeof(enc_t)) != 0 ||
-        hall_comp_encode(evt->task, enc_k, sizeof(enc_k)) != 0 ||
-        hall_comp_encode(evt->category, enc_c, sizeof(enc_c)) != 0)
+    if (hall_comp_enc(evt->tenant, enc_t, sizeof(enc_t)) != 0 ||
+        hall_comp_enc(evt->task, enc_k, sizeof(enc_k)) != 0 ||
+        hall_comp_enc(evt->category, enc_c, sizeof(enc_c)) != 0)
         return -1;
     int n = snprintf(out, sz, "%s.%s.%s.%s.%04u.json", enc_t, enc_k, enc_c, evt->ts_utc,
                      evt->seq);
