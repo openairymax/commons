@@ -12,6 +12,7 @@
 /* Unified base library compatibility layer */
 #include "airy_memory.h"
 #include "logger.h"
+#include "logging_internal.h"
 #include "platform_paths.h"
 #include "string_compat.h"
 
@@ -116,6 +117,30 @@ static int test_trace_id(void)
     return 0;
 }
 
+static int test_json_contract(void)
+{
+    TEST_ASSERT(strcmp(log_level_to_string(LOG_LEVEL_AUDIT), "AUDIT") == 0,
+                "AUDIT level must render");
+    TEST_ASSERT(strcmp(log_level_to_string(LOG_LEVEL_CRITICAL), "CRITICAL") == 0,
+                "CRITICAL level must render");
+    log_record_t rec = {.timestamp = 1767225600000ULL,
+                        .level = LOG_LEVEL_AUDIT,
+                        .module = "sec\"mod",
+                        .message = "line1\napi_key=x",
+                        .process_id = 4242,
+                        .trace_id = "tr-1"};
+    char buf[512];
+    size_t n = log_internal_format_json(&rec, buf, sizeof(buf));
+    TEST_ASSERT(n > 0, "JSON formatter must produce output");
+    const char *keys[] = {"\"ts\":", "\"level\":\"AUDIT\"", "\"module\":\"sec\\\"mod\"",
+                          "\"pid\":4242", "\"msg\":\"line1\\napi_key=x\"",
+                          "\"trace_id\":\"tr-1\""};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+        TEST_ASSERT(strstr(buf, keys[i]) != NULL, "JSON contract field missing");
+    TEST_ASSERT(buf[n - 1] == '\n', "JSON line must end with newline");
+    return 0;
+}
+
 int main(void)
 {
     printf("===========================================\n");
@@ -125,6 +150,7 @@ int main(void)
     TEST_RUN(test_log_dir_env_honored);
     TEST_RUN(test_log_levels);
     TEST_RUN(test_trace_id);
+    TEST_RUN(test_json_contract);
 
     printf("\n===========================================\n");
     printf("  测试结果：%d 通过，%d 失败\n", passed_tests, failed_tests);
