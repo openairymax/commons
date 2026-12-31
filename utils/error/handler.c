@@ -42,11 +42,18 @@ static struct {
     airy_err_t last_error;
 } g_error_stats;
 
-static airy_mtx_t g_error_stats_mutex = {0};
+static airy_mtx_t g_error_stats_mutex;
+static airy_once_t g_error_stats_once = AIRY_ONCE_INIT;
 
-#define STATS_LOCK()                         \
-    do {                                     \
-        airy_mtx_lock(&g_error_stats_mutex); \
+static void stats_mtx_init(void)
+{
+    (void)airy_mtx_init(&g_error_stats_mutex);
+}
+
+#define STATS_LOCK()                                               \
+    do {                                                           \
+        airy_call_once(&g_error_stats_once, stats_mtx_init);       \
+        airy_mtx_lock(&g_error_stats_mutex);                       \
     } while (0)
 
 #define STATS_UNLOCK()                         \
