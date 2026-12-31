@@ -154,14 +154,9 @@ static bool log_color_from_env(void)
 int log_init(const log_config_t *manager)
 {
     log_life_lock();
-    if (g_logging_state.initialized) {
+    if (g_logging_state.initialized || airy_mtx_init(&g_logging_state.mutex) != 0) {
         log_life_unlock();
-        return 0;
-    }
-
-    if (airy_mtx_init(&g_logging_state.mutex) != 0) {
-        log_life_unlock();
-        return AIRY_EINVAL;
+        return g_logging_state.initialized ? 0 : AIRY_EINVAL;
     }
 
     log_file_state_t *fs = log_internal_file_state();
