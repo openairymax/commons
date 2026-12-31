@@ -8,6 +8,8 @@
 
 #include "airy_memory.h"
 #include "airy_types.h"
+#include "error.h"
+#include "platform.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -77,6 +79,40 @@ static int test_error_strings(void)
     return 0;
 }
 
+static void *stats_race_worker(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < 200; i++) {
+        airy_err_push_ex(AIRY_ERR_NEG(AIRY_EINVAL), __FILE__, __LINE__, __func__,
+                         "error stats race probe");
+    }
+    airy_err_thread_cleanup();
+    return NULL;
+}
+
+static int test_error_stats_thread_safety(void)
+{
+    airy_err_stats_t before;
+    airy_err_get_stats(&before);
+
+    airy_thread_t th[8];
+    for (int i = 0; i < 8; i++) {
+        TEST_ASSERT(airy_platform_thread_create(&th[i], stats_race_worker, NULL) == 0,
+                    "error stats race thread must start");
+    }
+    for (int i = 0; i < 8; i++) {
+        airy_platform_thread_join(th[i], NULL);
+    }
+
+    airy_err_stats_t after;
+    airy_err_get_stats(&after);
+    TEST_ASSERT(after.total_errors == before.total_errors + 8 * 200,
+                "all concurrent error pushes must be counted exactly once");
+
+    printf("  Error stats thread safety: OK\n");
+    return 0;
+}
+
 int main(void)
 {
     printf("===========================================\n");
@@ -85,6 +121,7 @@ int main(void)
 
     TEST_RUN(test_error_codes);
     TEST_RUN(test_error_strings);
+    TEST_RUN(test_error_stats_thread_safety);
 
     printf("\n===========================================\n");
     printf("  Results: %d passed, %d failed\n", passed_tests, failed_tests);

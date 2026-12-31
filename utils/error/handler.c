@@ -42,31 +42,6 @@ static struct {
     airy_err_t last_error;
 } g_error_stats;
 
-#ifdef _WIN32
-static airy_mtx_t g_error_stats_mutex;
-static atomic_int g_error_stats_initialized = 0;
-
-static void ensure_stats_init(void)
-{
-    int expected = 0;
-    if (atomic_compare_exchange_strong_explicit(&g_error_stats_initialized, &expected, 1,
-                                                memory_order_acq_rel, memory_order_acquire) == 0) {
-        airy_mtx_init(&g_error_stats_mutex);
-    }
-}
-
-#define STATS_LOCK()                         \
-    do {                                     \
-        ensure_stats_init();                 \
-        airy_mtx_lock(&g_error_stats_mutex); \
-    } while (0)
-
-#define STATS_UNLOCK()                         \
-    do {                                       \
-        airy_mtx_unlock(&g_error_stats_mutex); \
-    } while (0)
-
-#else
 static airy_mtx_t g_error_stats_mutex = {0};
 
 #define STATS_LOCK()                         \
@@ -78,7 +53,6 @@ static airy_mtx_t g_error_stats_mutex = {0};
     do {                                       \
         airy_mtx_unlock(&g_error_stats_mutex); \
     } while (0)
-#endif
 
 typedef struct {
     airy_err_chain_t chain;
