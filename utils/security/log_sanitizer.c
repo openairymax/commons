@@ -55,19 +55,18 @@ static void ensure_initialized(void)
     airy_call_once(&g_mutex_once, mutex_init_once);
     airy_mtx_lock(&g_mutex);
     if (!atomic_load_explicit(&g_initialized, memory_order_acquire)) {
-        size_t defs = sizeof(default_patterns) / sizeof(default_patterns[0]);
         g_pattern_capacity = DEFAULT_PATTERN_CAPACITY;
         g_patterns = AIRY_CALLOC(g_pattern_capacity, sizeof(sensitive_field_t));
-        for (size_t i = 0; g_patterns && i < defs; i++) {
+        for (size_t i = 0; i < sizeof(default_patterns) / sizeof(default_patterns[0]) &&
+                           g_patterns && i < g_pattern_capacity; i++) {
             g_patterns[i] = default_patterns[i];
             g_pattern_count = i + 1;
         }
         /* 先发布 initialized 再解锁，最后才允许打日志：若在持锁时记
          * SVC_LOG_*，日志路径会回调 sanitize_core 重新加锁而死锁。 */
         atomic_store_explicit(&g_initialized, 1, memory_order_release);
-        bool failed = (g_patterns == NULL);
         airy_mtx_unlock(&g_mutex);
-        if (failed)
+        if (!g_patterns)
             SVC_LOG_ERROR("C-L02: SANITIZER: ALLOC-FAIL capacity=%zu", g_pattern_capacity);
         return;
     }
@@ -164,6 +163,23 @@ static const char *sanitize_value_start(const char *p)
     return p;
 }
 
+/* 脱敏单个命中字段：写入替换并返回下一扫描位置；空间不足返回 NULL。 */
+static const char *sanitize_emit(const sensitive_field_t *field, const char *pos,
+                                 char *out, char *out_end, size_t *needed)
+{
+    const char *after = pos + strlen(field->pattern);
+    const char *vstart = sanitize_value_start(after), *vend = find_value_end(vstart);
+    size_t name_len = (size_t)(after - pos);
+    *needed = name_len + 1 + strlen(field->replacement) + 1;
+    if ((size_t)(out_end - out) < *needed)
+        return NULL;
+    __builtin_memcpy(out, pos, name_len);
+    out[name_len] = '=';
+    __builtin_memcpy(out + name_len + 1, field->replacement, strlen(field->replacement));
+    out[*needed - 1] = '\0';
+    return vend ? vend : vstart + strlen(vstart);
+}
+
 /** @brief Core sanitization logic. */
 static int sanitize_core(const char *message, char *buffer, size_t buffer_size)
 {
@@ -181,43 +197,24 @@ static int sanitize_core(const char *message, char *buffer, size_t buffer_size)
     size_t fail_needed = 0;
 
     while (*pos && out < out_end && fail_needed == 0) {
-        bool matched = false;
-        for (size_t i = 0; i < g_pattern_count; i++) {
+        const sensitive_field_t *hit = NULL;
+        for (size_t i = 0; i < g_pattern_count && !hit; i++) {
             const char *match = find_pattern(pos, &g_patterns[i]);
-            if (!match || match != pos)
-                continue;
-
-            const char *after_pattern = pos + strlen(g_patterns[i].pattern);
-            const char *value_start = sanitize_value_start(after_pattern);
-            const char *value_end = find_value_end(value_start);
-            if (!value_end)
-                value_end = value_start + strlen(value_start);
-
-            size_t field_name_len = (size_t)(after_pattern - pos);
-            size_t repl_len = strlen(g_patterns[i].replacement);
-
-            size_t needed = field_name_len + 1 + repl_len + 1;
-            if ((size_t)(out_end - out) < needed) {
-                fail_needed = needed;
-                break;
-            }
-
-            __builtin_memcpy(out, pos, field_name_len);
-            out += field_name_len;
-
-            *out++ = '=';
-
-            __builtin_memcpy(out, g_patterns[i].replacement, repl_len);
-            out += repl_len;
-
-            *out = '\0';
-
-            pos = value_end;
-            matched = true;
+            if (match && match == pos)
+                hit = &g_patterns[i];
+        }
+        if (!hit) {
+            *out++ = *pos++;
+            continue;
+        }
+        size_t needed = 0;
+        const char *next = sanitize_emit(hit, pos, out, out_end, &needed);
+        if (!next) {
+            fail_needed = needed;
             break;
         }
-        if (!matched && fail_needed == 0)
-            *out++ = *pos++;
+        out += needed - 1;
+        pos = next;
     }
 
     *out = '\0';
@@ -253,11 +250,9 @@ void log_sanitizer_init(size_t max_fields)
         return;
     }
 
-    for (size_t i = 0; i < sizeof(default_patterns) / sizeof(default_patterns[0]); i++) {
-        if (g_pattern_count < g_pattern_capacity) {
-            g_patterns[g_pattern_count++] = default_patterns[i];
-        }
-    }
+    for (size_t i = 0; i < sizeof(default_patterns) / sizeof(default_patterns[0]) &&
+                       g_pattern_count < g_pattern_capacity; i++)
+        g_patterns[g_pattern_count++] = default_patterns[i];
 
     atomic_store_explicit(&g_initialized, 1, memory_order_release);
     size_t count = g_pattern_count;
