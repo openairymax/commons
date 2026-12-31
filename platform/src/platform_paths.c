@@ -113,7 +113,16 @@ static int paths_self_exe(char *out, size_t out_size)
 #endif
 }
 
-static char *paths_last_sep(char *s);
+/* 最后一个路径分隔符（Windows 兼容 '\\' 与 '/'，POSIX 仅 '/'）。 */
+static char *paths_last_sep(char *s)
+{
+    char *last = NULL;
+    for (; *s; s++) {
+        if (*s == '/' || *s == '\\')
+            last = s;
+    }
+    return last;
+}
 
 /* 当前可执行文件所在目录（用于定位安装根 install.env：安装布局为
  * $AIRY_HOME/bin/<bin> 与 $AIRY_HOME/config/install.env 同级上溯）。
@@ -135,17 +144,34 @@ static int paths_self_dir(char *out, size_t out_size)
 }
 
 /* 读取单个 install.env 文件的 AIRY_HOME= 行（去引号/换行）。 */
-static int paths_env_home(const char *path, char *out, size_t out_size);
-
-/* 最后一个路径分隔符（Windows 兼容 '\\' 与 '/'，POSIX 仅 '/'）。 */
-static char *paths_last_sep(char *s)
+static int paths_env_home(const char *path, char *out, size_t out_size)
 {
-    char *last = NULL;
-    for (; *s; s++) {
-        if (*s == '/' || *s == '\\')
-            last = s;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return 0;
+    char line[512];
+    while (fgets(line, sizeof(line), f) != NULL) {
+        if (strncmp(line, "AIRY_HOME=", 10) != 0)
+            continue;
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r'))
+            line[--n] = '\0';
+        const char *v = line + 10;
+        size_t vl = strlen(v);
+        /* 去掉可能存在的引号（install.env 生成时可能带引号） */
+        if (vl >= 2 && v[0] == '"' && v[vl - 1] == '"') {
+            v++;
+            vl -= 2;
+        }
+        if (vl > 0 && vl < out_size) {
+            __builtin_memcpy(out, v, vl);
+            out[vl] = '\0';
+        }
+        fclose(f);
+        return 1;
     }
-    return last;
+    fclose(f);
+    return 0;
 }
 
 /* 从可执行文件位置逐级上溯查找 config/install.env。覆盖两种布局：
@@ -215,42 +241,6 @@ static void paths_tmp_home(char *out, size_t out_size)
  * 前缀的实例会被静默劫持到默认根——更新读到另一套实例的版本号（“刚装
  * vX 却提示当前 vY”），运行期数据写进幽灵根；候选已全部移除。
  * 返回 1 表示发现（out 填充 home 路径），0 表示未发现。 */
-static int paths_discover(char *out, size_t out_size)
-{
-    return paths_walkup(out, out_size);
-}
-
-/* 读取单个 install.env 文件的 AIRY_HOME= 行（去引号/换行）。 */
-static int paths_env_home(const char *path, char *out, size_t out_size)
-{
-    FILE *f = fopen(path, "r");
-    if (!f)
-        return 0;
-    char line[512];
-    while (fgets(line, sizeof(line), f) != NULL) {
-        if (strncmp(line, "AIRY_HOME=", 10) != 0)
-            continue;
-        size_t n = strlen(line);
-        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r'))
-            line[--n] = '\0';
-        const char *v = line + 10;
-        size_t vl = strlen(v);
-        /* 去掉可能存在的引号（install.env 生成时可能带引号） */
-        if (vl >= 2 && v[0] == '"' && v[vl - 1] == '"') {
-            v++;
-            vl -= 2;
-        }
-        if (vl > 0 && vl < out_size) {
-            __builtin_memcpy(out, v, vl);
-            out[vl] = '\0';
-        }
-        fclose(f);
-        return 1;
-    }
-    fclose(f);
-    return 0;
-}
-
 /* 默认安装根（仅在既无 $AIRY_HOME 也无法从 install.env 发现时使用）：
  *   Windows  %LOCALAPPDATA%\airymaxrt → %USERPROFILE%\.airymaxrt → 临时根
  *   POSIX    $HOME/.airymaxrt → 临时根
@@ -295,7 +285,7 @@ static void paths_ensure(void)
         const char *home_env = getenv("AIRY_HOME");
         if (home_env && home_env[0] != '\0') {
             snprintf(g_home_dir, sizeof(g_home_dir), "%s", home_env);
-        } else if (paths_discover(g_home_dir, sizeof(g_home_dir))) {
+        } else if (paths_walkup(g_home_dir, sizeof(g_home_dir))) {
             /* 安装根发现（install.env）：解析完成，跳过默认值分支 */
         } else if (!paths_default(g_home_dir, sizeof(g_home_dir))) {
             paths_tmp_home(g_home_dir, sizeof(g_home_dir));
