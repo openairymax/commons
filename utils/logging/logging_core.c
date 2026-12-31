@@ -25,6 +25,7 @@ static const char *LEVEL_NAMES[] = {"DEBUG", "INFO", "WARN", "ERROR", "FATAL", "
 static const size_t LEVEL_NAMES_COUNT = sizeof(LEVEL_NAMES) / sizeof(LEVEL_NAMES[0]);
 
 static bool g_log_use_color = true;
+atomic_int g_log_life = 0;
 
 static const log_level_t DEFAULT_LOG_LEVEL = LOG_LEVEL_INFO;
 

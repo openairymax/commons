@@ -51,21 +51,17 @@
 
 /* 日志生命周期锁：并发首写会同时抵达 log_init，未串行化时会重复
  * InitializeCriticalSection 正在使用的互斥量（Windows 报 0xc0000264）。 */
-static inline atomic_int *log_life_flag(void)
-{
-    static atomic_int flag = 0;
-    return &flag;
-}
+extern atomic_int g_log_life;
 
 static inline void log_life_lock(void)
 {
-    while (atomic_exchange(log_life_flag(), 1) == 1)
+    while (atomic_exchange(&g_log_life, 1) == 1)
         airy_sleep_ms(1);
 }
 
 static inline void log_life_unlock(void)
 {
-    atomic_store(log_life_flag(), 0);
+    atomic_store(&g_log_life, 0);
 }
 
 /* ==================== Shared state layout ==================== */
