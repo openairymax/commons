@@ -170,93 +170,114 @@ int airy_platform_thread_detach(airy_thread_t thread)
 
 /* CRITICAL_SECTION 零初始化兼容（Windows）。
  *
- * POSIX 端 pthread_mutex_t 全零 == PTHREAD_MUTEX_INITIALIZER（glibc 实证），
- * 既有代码大量以 `static airy_mtx_t lock;` / `= {0}` 声明互斥量后直接
- * airy_mtx_lock()（observability/taskflow/heapstore 等全树
- * 实证）。Windows 的 CRITICAL_SECTION 必须经 InitializeCriticalSection
- * 才能使用：对全零对象直接 EnterCriticalSection，单线程快路径碰巧可用，
- * 但首个竞争线程进入 RtlpWaitOnCriticalSection 会访问空 LockSemaphore →
- * Access Violation（windows ctest 35 项 SegFault 栈 #127 实证）。
+ * POSIX 端 pthread_mutex_t 全零 == PTHREAD_MUTEX_INITIALIZER，既有代码
+ * 大量以 `static airy_mtx_t lock;` 声明互斥量后直接 airy_mtx_lock()。
+ * Windows 的 CRITICAL_SECTION 必须经 InitializeCriticalSection 才能使用。
+ * 初始化状态不能用 DebugInfo==NULL 判断：Windows 默认不在 CS 中保留调试
+ * 信息，导致每次加锁都重复 InitializeCriticalSection，重置仍被其他线程
+ * 持有的临界区（Owner 变 0，退出时报 0xC0000264）。
  *
- * 此处以 DebugInfo==NULL 判"未初始化"，用全零即可用的 SRWLOCK
- * （SRWLOCK_INIT 即 {0}，等价 POSIX 零初始化）串行补做一次
- * InitializeCriticalSection，还原 POSIX 端零初始化语义；显式调用
- * airy_mtx_init 的路径不受影响（二次 Ensure 因 DebugInfo 非空直接跳过）。
- * airy_mtx_t 布局不变（仍为 CRITICAL_SECTION），递归语义保持。 */
-static SRWLOCK g_airy_mtx_lazy_guard = SRWLOCK_INIT;
+ * 以登记表记录已 Initialize 的实例（含 create 的非递归标记，因为
+ * CRITICAL_SECTION 恒递归，trylock 需自属检测模拟 POSIX 非递归语义）。
+ * 零初始化对象按需补做一次初始化；已持有对象由 OwningThread 快速跳过。 */
+typedef struct {
+    airy_mtx_t *mutex;
+    bool nonrecursive;
+} airy_mtx_slot_t;
 
-static void airy_mtx_ensure_initialized(airy_mtx_t *mutex)
-{
-    if (mutex && mutex->DebugInfo == NULL) {
-        AcquireSRWLockExclusive(&g_airy_mtx_lazy_guard);
-        if (mutex->DebugInfo == NULL) {
-            InitializeCriticalSection(mutex);
-        }
-        ReleaseSRWLockExclusive(&g_airy_mtx_lazy_guard);
-    }
-}
-
-/* POSIX 侧 airy_mtx_init（含零初始化静态锁）= 递归互斥量，而
- * airy_mtx_create = 非递归互斥量（corekern 同步测试契约：已持有锁时
- * trylock 必须失败）。CRITICAL_SECTION 恒为递归，无法原生表达非递归
- * trylock，故对 create() 产出的互斥量登记集合，trylock 时以自属检测
- * （RTL_CRITICAL_SECTION.OwningThread == 本线程 id）模拟非递归语义。 */
 typedef struct {
     SRWLOCK guard;
-    airy_mtx_t **items;
+    airy_mtx_slot_t *items;
     size_t count;
     size_t cap;
-} airy_mtx_created_set_t;
+} airy_mtx_registry_t;
 
-static airy_mtx_created_set_t g_airy_mtx_created = {SRWLOCK_INIT, NULL, 0, 0};
+static airy_mtx_registry_t g_airy_mtx_reg = {SRWLOCK_INIT, NULL, 0, 0};
 
-static void airy_mtx_created_add(airy_mtx_t *m)
+static bool airy_mtx_reg_store(airy_mtx_t *mutex, bool nonrecursive)
 {
-    AcquireSRWLockExclusive(&g_airy_mtx_created.guard);
-    if (g_airy_mtx_created.count == g_airy_mtx_created.cap) {
-        size_t ncap = g_airy_mtx_created.cap ? g_airy_mtx_created.cap * 2 : 16;
-        airy_mtx_t **ni = (airy_mtx_t **)AIRY_MALLOC(ncap * sizeof(airy_mtx_t *));
-        if (!ni) {
-            ReleaseSRWLockExclusive(&g_airy_mtx_created.guard);
-            return; /* 集合只是优化提示：漏登记时退化为递归 trylock */
-        }
-        if (g_airy_mtx_created.items) {
-            for (size_t i = 0; i < g_airy_mtx_created.count; i++) {
-                ni[i] = g_airy_mtx_created.items[i];
-            }
-            AIRY_FREE(g_airy_mtx_created.items);
-        }
-        g_airy_mtx_created.items = ni;
-        g_airy_mtx_created.cap = ncap;
-    }
-    g_airy_mtx_created.items[g_airy_mtx_created.count++] = m;
-    ReleaseSRWLockExclusive(&g_airy_mtx_created.guard);
-}
-
-static void airy_mtx_created_remove(airy_mtx_t *m)
-{
-    AcquireSRWLockExclusive(&g_airy_mtx_created.guard);
-    for (size_t i = 0; i < g_airy_mtx_created.count; i++) {
-        if (g_airy_mtx_created.items[i] == m) {
-            g_airy_mtx_created.items[i] = g_airy_mtx_created.items[--g_airy_mtx_created.count];
-            break;
+    for (size_t i = 0; i < g_airy_mtx_reg.count; i++) {
+        if (g_airy_mtx_reg.items[i].mutex == mutex) {
+            g_airy_mtx_reg.items[i].nonrecursive = nonrecursive;
+            return true;
         }
     }
-    ReleaseSRWLockExclusive(&g_airy_mtx_created.guard);
+    if (g_airy_mtx_reg.count == g_airy_mtx_reg.cap) {
+        size_t ncap = g_airy_mtx_reg.cap ? g_airy_mtx_reg.cap * 2 : 16;
+        airy_mtx_slot_t *ni = (airy_mtx_slot_t *)AIRY_MALLOC(ncap * sizeof(*ni));
+        if (!ni)
+            return false;
+        if (g_airy_mtx_reg.items) {
+            for (size_t i = 0; i < g_airy_mtx_reg.count; i++)
+                ni[i] = g_airy_mtx_reg.items[i];
+            AIRY_FREE(g_airy_mtx_reg.items);
+        }
+        g_airy_mtx_reg.items = ni;
+        g_airy_mtx_reg.cap = ncap;
+    }
+    g_airy_mtx_reg.items[g_airy_mtx_reg.count].mutex = mutex;
+    g_airy_mtx_reg.items[g_airy_mtx_reg.count].nonrecursive = nonrecursive;
+    g_airy_mtx_reg.count++;
+    return true;
 }
 
-static bool airy_mtx_created_has(airy_mtx_t *m)
+static bool airy_mtx_reg_add(airy_mtx_t *mutex, bool nonrecursive)
+{
+    AcquireSRWLockExclusive(&g_airy_mtx_reg.guard);
+    bool done = airy_mtx_reg_store(mutex, nonrecursive);
+    ReleaseSRWLockExclusive(&g_airy_mtx_reg.guard);
+    return done;
+}
+
+static bool airy_mtx_reg_remove(airy_mtx_t *mutex)
 {
     bool found = false;
-    AcquireSRWLockShared(&g_airy_mtx_created.guard);
-    for (size_t i = 0; i < g_airy_mtx_created.count; i++) {
-        if (g_airy_mtx_created.items[i] == m) {
+    AcquireSRWLockExclusive(&g_airy_mtx_reg.guard);
+    for (size_t i = 0; i < g_airy_mtx_reg.count; i++) {
+        if (g_airy_mtx_reg.items[i].mutex == mutex) {
+            g_airy_mtx_reg.items[i] = g_airy_mtx_reg.items[--g_airy_mtx_reg.count];
             found = true;
             break;
         }
     }
-    ReleaseSRWLockShared(&g_airy_mtx_created.guard);
+    ReleaseSRWLockExclusive(&g_airy_mtx_reg.guard);
     return found;
+}
+
+static bool airy_mtx_reg_get(airy_mtx_t *mutex, bool *nonrecursive)
+{
+    bool found = false;
+    AcquireSRWLockShared(&g_airy_mtx_reg.guard);
+    for (size_t i = 0; i < g_airy_mtx_reg.count; i++) {
+        if (g_airy_mtx_reg.items[i].mutex == mutex) {
+            if (nonrecursive)
+                *nonrecursive = g_airy_mtx_reg.items[i].nonrecursive;
+            found = true;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&g_airy_mtx_reg.guard);
+    return found;
+}
+
+static void airy_mtx_ensure_initialized(airy_mtx_t *mutex)
+{
+    if (!mutex || mutex->OwningThread != NULL)
+        return;
+    AcquireSRWLockExclusive(&g_airy_mtx_reg.guard);
+    bool known = false;
+    for (size_t i = 0; i < g_airy_mtx_reg.count; i++) {
+        if (g_airy_mtx_reg.items[i].mutex == mutex) {
+            known = true;
+            break;
+        }
+    }
+    if (!known) {
+        InitializeCriticalSection(mutex);
+        if (!airy_mtx_reg_store(mutex, false))
+            DeleteCriticalSection(mutex);
+    }
+    ReleaseSRWLockExclusive(&g_airy_mtx_reg.guard);
 }
 
 int airy_mtx_init_ex(airy_mtx_t *mutex, bool recursive)
@@ -264,7 +285,13 @@ int airy_mtx_init_ex(airy_mtx_t *mutex, bool recursive)
     /* CRITICAL_SECTION 天生递归：recursive=false 无法在 Windows 落地，
      * 请求方只能得到递归语义（与 POSIX 端 init_ex 的严格分型不同）。 */
     (void)recursive;
+    if (!mutex)
+        return -1;
     InitializeCriticalSection(mutex);
+    if (!airy_mtx_reg_add(mutex, false)) {
+        DeleteCriticalSection(mutex);
+        return -1;
+    }
     return 0;
 }
 
@@ -285,12 +312,10 @@ int airy_mtx_trylock(airy_mtx_t *mutex)
     if (!mutex)
         return -1;
     airy_mtx_ensure_initialized(mutex);
-    if (airy_mtx_created_has(mutex)) {
-        /* create() 路径为非递归互斥量：本线程已持锁时 trylock 必须失败，
-         * 与 POSIX pthread_mutex_trylock 非递归语义对齐。 */
-        if (mutex->OwningThread == (HANDLE)(uintptr_t)GetCurrentThreadId()) {
-            return EBUSY;
-        }
+    bool nonrecursive = false;
+    if (airy_mtx_reg_get(mutex, &nonrecursive) && nonrecursive &&
+        mutex->OwningThread == (HANDLE)(uintptr_t)GetCurrentThreadId()) {
+        return EBUSY;
     }
     return TryEnterCriticalSection(mutex) ? 0 : EBUSY;
 }
@@ -315,6 +340,9 @@ int airy_mtx_timed(airy_mtx_t *mutex, uint32_t timeout_ms)
 
 void airy_mtx_destroy(airy_mtx_t *mutex)
 {
+    if (!mutex)
+        return;
+    airy_mtx_reg_remove(mutex);
     DeleteCriticalSection(mutex);
 }
 
@@ -323,7 +351,11 @@ airy_mtx_t *airy_mtx_create(void)
     airy_mtx_t *mutex = (airy_mtx_t *)AIRY_MALLOC(sizeof(airy_mtx_t));
     if (mutex) {
         InitializeCriticalSection(mutex);
-        airy_mtx_created_add(mutex);
+        if (!airy_mtx_reg_add(mutex, true)) {
+            DeleteCriticalSection(mutex);
+            AIRY_FREE(mutex);
+            return NULL;
+        }
     }
     return mutex;
 }
@@ -331,8 +363,8 @@ airy_mtx_t *airy_mtx_create(void)
 void airy_mtx_free(airy_mtx_t *mutex)
 {
     if (mutex) {
+        airy_mtx_reg_remove(mutex);
         DeleteCriticalSection(mutex);
-        airy_mtx_created_remove(mutex);
         AIRY_FREE(mutex);
     }
 }
