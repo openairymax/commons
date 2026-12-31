@@ -112,6 +112,8 @@ char *airy_tok_sign(const unsigned char key[AIRY_SECRET_KEY_LEN], const char *pa
 
 int airy_tok_verify(const unsigned char key[AIRY_SECRET_KEY_LEN], const char *tok)
 {
+    if (!key || !tok)
+        return -1;
     size_t len = strlen(tok);
     if (len <= AIRY_TOK_MAC_B64)
         return -1;
