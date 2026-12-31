@@ -43,7 +43,6 @@
 #include "string_compat.h"
 
 #include <stdarg.h>
-#include <stdatomic.h>
 #include <string.h>
 #include <time.h>
 #include "../error/error.h"
