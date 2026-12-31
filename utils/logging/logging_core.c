@@ -13,6 +13,7 @@
 
 #include "logging_internal.h"
 #include "platform.h"
+#include "../security/log_sanitizer.h"
 
 static AIRY_THREAD_LOCAL char g_tls_trace_id[128] = {0};
 static AIRY_THREAD_LOCAL char g_tls_span_id[64] = {0};
@@ -266,6 +267,11 @@ static void log_write_core(log_level_t level, const char *module, int line,
     char message_buffer[MAX_MESSAGE_LEN];
     vsnprintf(message_buffer, sizeof(message_buffer), fmt,
               args); /* flawfinder: ignore - variadic logging wrapper */
+    char sanitized[MAX_MESSAGE_LEN];
+    if (log_sanitize(message_buffer, sanitized, sizeof(sanitized)) < 0) {
+        AIRY_STRNCPY_TERM(sanitized, "[log message omitted: sanitizer failure]",
+                          sizeof(sanitized));
+    }
 
     log_record_t record = {.timestamp = airy_time_wall_ms(),
                            .mono_ms = log_mono_now(),
@@ -274,7 +280,7 @@ static void log_write_core(log_level_t level, const char *module, int line,
                            .line = line,
                            .trace_id = trace_id,
                            .span_id = span_id,
-                           .message = message_buffer,
+                           .message = sanitized,
                            .thread_id = get_current_thread_id(),
                            .process_id = get_current_process_id()};
 

@@ -141,6 +141,29 @@ static int test_json_contract(void)
     return 0;
 }
 
+static int test_log_sanitize_out(void)
+{
+    AIRY_LOG_ERROR("api_key=sk-live-secret token=abc123");
+#ifndef _WIN32
+    int saved = dup(STDERR_FILENO);
+    FILE *tmp = tmpfile();
+    TEST_ASSERT(saved >= 0 && tmp != NULL, "capture setup failed");
+    dup2(fileno(tmp), STDERR_FILENO);
+    AIRY_LOG_ERROR("api_key=sk-live-secret token=abc123");
+    fflush(stderr);
+    dup2(saved, STDERR_FILENO);
+    close(saved);
+    rewind(tmp);
+    char buf[1024] = {0};
+    size_t n = fread(buf, 1, sizeof(buf) - 1, tmp);
+    fclose(tmp);
+    TEST_ASSERT(n > 0, "captured log empty");
+    TEST_ASSERT(strstr(buf, "***") != NULL, "secret must be masked");
+    TEST_ASSERT(strstr(buf, "sk-live-secret") == NULL, "raw secret leaked to log");
+#endif
+    return 0;
+}
+
 int main(void)
 {
     printf("===========================================\n");
@@ -151,6 +174,7 @@ int main(void)
     TEST_RUN(test_log_levels);
     TEST_RUN(test_trace_id);
     TEST_RUN(test_json_contract);
+    TEST_RUN(test_log_sanitize_out);
 
     printf("\n===========================================\n");
     printf("  测试结果：%d 通过，%d 失败\n", passed_tests, failed_tests);
