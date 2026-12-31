@@ -123,6 +123,10 @@ static int test_json_contract(void)
                 "AUDIT level must render");
     TEST_ASSERT(strcmp(log_level_to_string(LOG_LEVEL_CRITICAL), "CRITICAL") == 0,
                 "CRITICAL level must render");
+    logging_state_t *st = log_internal_state();
+    TEST_ASSERT(st->manager.max_file_size == 100u * 1024u * 1024u,
+                "default rotation size must be 100MB");
+    TEST_ASSERT(st->manager.max_backup_count == 10, "default backup count must be 10");
     log_record_t rec = {.timestamp = 1767225600000ULL,
                         .level = LOG_LEVEL_AUDIT,
                         .module = "sec\"mod",

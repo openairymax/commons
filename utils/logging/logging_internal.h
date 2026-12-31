@@ -78,6 +78,7 @@ bool log_internal_color_enabled(void);
 typedef struct {
     FILE *file;
     size_t current_size;
+    unsigned long write_errors;
     airy_mtx_t mutex;
     bool mutex_init;
 } log_file_state_t;

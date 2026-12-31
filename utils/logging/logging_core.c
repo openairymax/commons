@@ -13,6 +13,7 @@
 
 #include "logging_internal.h"
 #include "platform.h"
+#include <stdlib.h>
 #include "../security/log_sanitizer.h"
 
 static AIRY_THREAD_LOCAL char g_tls_trace_id[128] = {0};
@@ -190,9 +191,21 @@ int log_init(const log_config_t *manager)
                      exe);
             g_logging_state.manager.outputs |= 1 << LOG_OUTPUT_FILE;
             g_logging_state.manager.file_path = g_default_log_path;
-            g_logging_state.manager.max_file_size = 10u * 1024u * 1024u;
-            g_logging_state.manager.max_backup_count = 5;
+            g_logging_state.manager.max_file_size = 100u * 1024u * 1024u;
+            g_logging_state.manager.max_backup_count = 10;
         }
+    }
+    {
+        const char *env_size = getenv("AIRY_LOG_MAX_SIZE");
+        const char *env_keep = getenv("AIRY_LOG_MAX_BACKUPS");
+        if (env_size && strtoull(env_size, NULL, 10) > 0)
+            g_logging_state.manager.max_file_size = (size_t)strtoull(env_size, NULL, 10);
+        if (env_keep && atoi(env_keep) > 0)
+            g_logging_state.manager.max_backup_count = atoi(env_keep);
+        if (g_logging_state.manager.max_file_size == 0)
+            g_logging_state.manager.max_file_size = 100u * 1024u * 1024u;
+        if (g_logging_state.manager.max_backup_count <= 0)
+            g_logging_state.manager.max_backup_count = 10;
     }
 
     {

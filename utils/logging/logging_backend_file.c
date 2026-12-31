@@ -60,9 +60,9 @@ static void log_file_rotate_if_needed(void)
     size_t max_size = st->manager.max_file_size;
     int max_backup = st->manager.max_backup_count;
     if (max_size == 0)
-        max_size = 10 * 1024 * 1024;
+        max_size = 100u * 1024u * 1024u;
     if (max_backup <= 0)
-        max_backup = 5;
+        max_backup = 10;
 
     if (g_log_file_state.current_size < max_size)
         return;
@@ -122,7 +122,12 @@ void log_internal_file_write(const char *formatted_message, size_t formatted_len
     }
 
     /* BAN-70 EXEMPT: logging module - direct FILE* output is the implementation mechanism */
-    fwrite(formatted_message, 1, formatted_len, g_log_file_state.file);
+    size_t written = fwrite(formatted_message, 1, formatted_len, g_log_file_state.file);
+    if (written != formatted_len) {
+        g_log_file_state.write_errors++;
+        fwrite(formatted_message, 1, formatted_len, stderr);
+        fflush(stderr);
+    }
     fflush(g_log_file_state.file);
 
     g_log_file_state.current_size += formatted_len;
