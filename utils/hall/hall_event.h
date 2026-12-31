@@ -85,6 +85,18 @@ typedef struct {
 int hall_comp_valid(const char *s);
 
 /**
+ * @brief 将路径分量编码为仅含 [A-Za-z0-9_-] 与 %XX 转义的字符串。
+ * @return 0 成功；-1 参数非法或输出截断
+ */
+int hall_comp_encode(const char *in, char *out, size_t cap);
+
+/**
+ * @brief 解码 hall_comp_encode() 产物（按显式长度，适配文件名分段切片）。
+ * @return 0 成功；-1 非法转义或输出截断
+ */
+int hall_comp_decode(const char *in, size_t in_len, char *out, size_t cap);
+
+/**
  * @brief 解析事件文件名 {tenant}.{task}.{category}.{ts_utc}.{seq:04u}.json。
  *
  * 读侧（atoms 索引重建、gateway 事件流）唯一解析实现，禁止各自复刻分段

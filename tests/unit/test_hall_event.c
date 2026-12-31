@@ -253,6 +253,18 @@ static int test_evt_name(void)
     evt.seq = 12345;
     TEST_ASSERT(hall_evt_name(out, sizeof(out), &evt) == 0, "5-digit seq ok");
     TEST_ASSERT(strstr(out, ".12345.json") != NULL, "seq widens past 4 digits");
+
+    evt.seq = 3;
+    evt.task = "a.b";
+    TEST_ASSERT(hall_evt_name(out, sizeof(out), &evt) == 0, "dot component accepted");
+    TEST_ASSERT(strstr(out, "default.a%2Eb.progress.") != NULL,
+                "dot is percent-encoded in filename");
+    hall_evt_parts_t parts;
+    TEST_ASSERT(hall_evt_parse(out, &parts) == 0, "encoded name parses");
+    char decoded[32];
+    TEST_ASSERT(hall_comp_decode(parts.task, parts.task_len, decoded, sizeof(decoded)) == 0,
+                "encoded task decodes");
+    TEST_ASSERT(strcmp(decoded, "a.b") == 0, "dot component round-trips");
     return 0;
 }
 
@@ -299,6 +311,11 @@ static int test_evt_build(void)
     TEST_ASSERT(strstr(out, "\"write_roles\":[\"cognition\"]") != NULL, "chain cognition-only");
     TEST_ASSERT(strstr(out, "\"node_id\":\"\"") != NULL, "missing node defaults to empty");
     TEST_ASSERT(strstr(out, "\"prev_file\":\"\"") != NULL, "missing prev defaults to empty");
+
+    c2.node = "n\"},\"evil\":1";
+    TEST_ASSERT(hall_evt_build(&c2, out, sizeof(out)) == 0, "quoted node builds");
+    TEST_ASSERT(strstr(out, "\\\"},\\\"evil\\\":1") != NULL, "quote in node is escaped");
+    TEST_ASSERT(strstr(out, "\"},\"evil\":") == NULL, "quote cannot break envelope");
 
     char tiny[8];
     TEST_ASSERT(hall_evt_build(&evt, tiny, sizeof(tiny)) == -1, "truncation fail-closed");
