@@ -13,7 +13,6 @@
  * 多语言描述与错误链 JSON 序列化域见 handler_i18n.c。
  */
 
-#include "atomic_compat.h"
 #include "error.h"
 #include "error_catalog_internal.h"
 #include "logging.h"
@@ -25,12 +24,10 @@
 
 /* Unified base library compatibility layer */
 #include "airy_memory.h"
-#include "string_compat.h"
 
 #include <time.h>
 
-#ifdef _WIN32
-#else
+#ifndef _WIN32
 #include <sys/time.h>
 #endif
 #include "platform.h"
