@@ -175,109 +175,28 @@ int airy_platform_thread_detach(airy_thread_t thread)
  * Windows 的 CRITICAL_SECTION 必须经 InitializeCriticalSection 才能使用。
  * 初始化状态不能用 DebugInfo==NULL 判断：Windows 默认不在 CS 中保留调试
  * 信息，导致每次加锁都重复 InitializeCriticalSection，重置仍被其他线程
- * 持有的临界区（Owner 变 0，退出时报 0xC0000264）。
- *
- * 以登记表记录已 Initialize 的实例（含 create 的非递归标记，因为
- * CRITICAL_SECTION 恒递归，trylock 需自属检测模拟 POSIX 非递归语义）。
- * 零初始化对象按需补做一次初始化；已持有对象由 OwningThread 快速跳过。 */
-typedef struct {
-    airy_mtx_t *mutex;
-    bool nonrecursive;
-} airy_mtx_slot_t;
+ * 持有的临界区（Owner 变 0，退出时报 0xC0000264）。airy_mtx_t 带 magic
+ * 字段标记初始化状态；AIRY_MTX_INIT_NR 标记 create() 的非递归语义。 */
+#define AIRY_MTX_INIT_REC 0x414D5458L
+#define AIRY_MTX_INIT_NR 0x414D5459L
 
-typedef struct {
-    SRWLOCK guard;
-    airy_mtx_slot_t *items;
-    size_t count;
-    size_t cap;
-} airy_mtx_registry_t;
+static SRWLOCK g_airy_mtx_lazy_guard = SRWLOCK_INIT;
 
-static airy_mtx_registry_t g_airy_mtx_reg = {SRWLOCK_INIT, NULL, 0, 0};
-
-static bool airy_mtx_reg_store(airy_mtx_t *mutex, bool nonrecursive)
+static LONG airy_mtx_magic(const airy_mtx_t *mutex)
 {
-    for (size_t i = 0; i < g_airy_mtx_reg.count; i++) {
-        if (g_airy_mtx_reg.items[i].mutex == mutex) {
-            g_airy_mtx_reg.items[i].nonrecursive = nonrecursive;
-            return true;
-        }
-    }
-    if (g_airy_mtx_reg.count == g_airy_mtx_reg.cap) {
-        size_t ncap = g_airy_mtx_reg.cap ? g_airy_mtx_reg.cap * 2 : 16;
-        airy_mtx_slot_t *ni = (airy_mtx_slot_t *)AIRY_MALLOC(ncap * sizeof(*ni));
-        if (!ni)
-            return false;
-        if (g_airy_mtx_reg.items) {
-            for (size_t i = 0; i < g_airy_mtx_reg.count; i++)
-                ni[i] = g_airy_mtx_reg.items[i];
-            AIRY_FREE(g_airy_mtx_reg.items);
-        }
-        g_airy_mtx_reg.items = ni;
-        g_airy_mtx_reg.cap = ncap;
-    }
-    g_airy_mtx_reg.items[g_airy_mtx_reg.count].mutex = mutex;
-    g_airy_mtx_reg.items[g_airy_mtx_reg.count].nonrecursive = nonrecursive;
-    g_airy_mtx_reg.count++;
-    return true;
-}
-
-static bool airy_mtx_reg_add(airy_mtx_t *mutex, bool nonrecursive)
-{
-    AcquireSRWLockExclusive(&g_airy_mtx_reg.guard);
-    bool done = airy_mtx_reg_store(mutex, nonrecursive);
-    ReleaseSRWLockExclusive(&g_airy_mtx_reg.guard);
-    return done;
-}
-
-static bool airy_mtx_reg_remove(airy_mtx_t *mutex)
-{
-    bool found = false;
-    AcquireSRWLockExclusive(&g_airy_mtx_reg.guard);
-    for (size_t i = 0; i < g_airy_mtx_reg.count; i++) {
-        if (g_airy_mtx_reg.items[i].mutex == mutex) {
-            g_airy_mtx_reg.items[i] = g_airy_mtx_reg.items[--g_airy_mtx_reg.count];
-            found = true;
-            break;
-        }
-    }
-    ReleaseSRWLockExclusive(&g_airy_mtx_reg.guard);
-    return found;
-}
-
-static bool airy_mtx_reg_get(airy_mtx_t *mutex, bool *nonrecursive)
-{
-    bool found = false;
-    AcquireSRWLockShared(&g_airy_mtx_reg.guard);
-    for (size_t i = 0; i < g_airy_mtx_reg.count; i++) {
-        if (g_airy_mtx_reg.items[i].mutex == mutex) {
-            if (nonrecursive)
-                *nonrecursive = g_airy_mtx_reg.items[i].nonrecursive;
-            found = true;
-            break;
-        }
-    }
-    ReleaseSRWLockShared(&g_airy_mtx_reg.guard);
-    return found;
+    return InterlockedCompareExchange((volatile LONG *)&mutex->magic, 0, 0);
 }
 
 static void airy_mtx_ensure_initialized(airy_mtx_t *mutex)
 {
-    if (!mutex || mutex->OwningThread != NULL)
+    if (!mutex || airy_mtx_magic(mutex) != 0)
         return;
-    AcquireSRWLockExclusive(&g_airy_mtx_reg.guard);
-    bool known = false;
-    for (size_t i = 0; i < g_airy_mtx_reg.count; i++) {
-        if (g_airy_mtx_reg.items[i].mutex == mutex) {
-            known = true;
-            break;
-        }
+    AcquireSRWLockExclusive(&g_airy_mtx_lazy_guard);
+    if (airy_mtx_magic(mutex) == 0) {
+        InitializeCriticalSection(&mutex->cs);
+        InterlockedExchange(&mutex->magic, AIRY_MTX_INIT_REC);
     }
-    if (!known) {
-        InitializeCriticalSection(mutex);
-        if (!airy_mtx_reg_store(mutex, false))
-            DeleteCriticalSection(mutex);
-    }
-    ReleaseSRWLockExclusive(&g_airy_mtx_reg.guard);
+    ReleaseSRWLockExclusive(&g_airy_mtx_lazy_guard);
 }
 
 int airy_mtx_init_ex(airy_mtx_t *mutex, bool recursive)
@@ -287,11 +206,8 @@ int airy_mtx_init_ex(airy_mtx_t *mutex, bool recursive)
     (void)recursive;
     if (!mutex)
         return -1;
-    InitializeCriticalSection(mutex);
-    if (!airy_mtx_reg_add(mutex, false)) {
-        DeleteCriticalSection(mutex);
-        return -1;
-    }
+    InitializeCriticalSection(&mutex->cs);
+    InterlockedExchange(&mutex->magic, AIRY_MTX_INIT_REC);
     return 0;
 }
 
@@ -303,7 +219,7 @@ int airy_mtx_init(airy_mtx_t *mutex)
 int airy_mtx_lock(airy_mtx_t *mutex)
 {
     airy_mtx_ensure_initialized(mutex);
-    EnterCriticalSection(mutex);
+    EnterCriticalSection(&mutex->cs);
     return 0;
 }
 
@@ -312,24 +228,24 @@ int airy_mtx_trylock(airy_mtx_t *mutex)
     if (!mutex)
         return -1;
     airy_mtx_ensure_initialized(mutex);
-    bool nonrecursive = false;
-    if (airy_mtx_reg_get(mutex, &nonrecursive) && nonrecursive &&
-        mutex->OwningThread == (HANDLE)(uintptr_t)GetCurrentThreadId()) {
+    if (airy_mtx_magic(mutex) == AIRY_MTX_INIT_NR &&
+        mutex->cs.OwningThread == (HANDLE)(uintptr_t)GetCurrentThreadId()) {
         return EBUSY;
     }
-    return TryEnterCriticalSection(mutex) ? 0 : EBUSY;
+    return TryEnterCriticalSection(&mutex->cs) ? 0 : EBUSY;
 }
 
 int airy_mtx_unlock(airy_mtx_t *mutex)
 {
-    LeaveCriticalSection(mutex);
+    LeaveCriticalSection(&mutex->cs);
     return 0;
 }
 
 int airy_mtx_timed(airy_mtx_t *mutex, uint32_t timeout_ms)
 {
     DWORD start_tick = GetTickCount();
-    while (!TryEnterCriticalSection(mutex)) {
+    airy_mtx_ensure_initialized(mutex);
+    while (!TryEnterCriticalSection(&mutex->cs)) {
         if (GetTickCount() - start_tick >= (DWORD)timeout_ms) {
             return ETIMEDOUT;
         }
@@ -340,22 +256,18 @@ int airy_mtx_timed(airy_mtx_t *mutex, uint32_t timeout_ms)
 
 void airy_mtx_destroy(airy_mtx_t *mutex)
 {
-    if (!mutex)
+    if (!mutex || airy_mtx_magic(mutex) == 0)
         return;
-    airy_mtx_reg_remove(mutex);
-    DeleteCriticalSection(mutex);
+    DeleteCriticalSection(&mutex->cs);
+    InterlockedExchange(&mutex->magic, 0);
 }
 
 airy_mtx_t *airy_mtx_create(void)
 {
     airy_mtx_t *mutex = (airy_mtx_t *)AIRY_MALLOC(sizeof(airy_mtx_t));
     if (mutex) {
-        InitializeCriticalSection(mutex);
-        if (!airy_mtx_reg_add(mutex, true)) {
-            DeleteCriticalSection(mutex);
-            AIRY_FREE(mutex);
-            return NULL;
-        }
+        InitializeCriticalSection(&mutex->cs);
+        InterlockedExchange(&mutex->magic, AIRY_MTX_INIT_NR);
     }
     return mutex;
 }
@@ -363,8 +275,7 @@ airy_mtx_t *airy_mtx_create(void)
 void airy_mtx_free(airy_mtx_t *mutex)
 {
     if (mutex) {
-        airy_mtx_reg_remove(mutex);
-        DeleteCriticalSection(mutex);
+        airy_mtx_destroy(mutex);
         AIRY_FREE(mutex);
     }
 }
@@ -378,13 +289,13 @@ int airy_cond_init(airy_cond_t *cond)
 int airy_cond_wait(airy_cond_t *cond, airy_mtx_t *mutex)
 {
     airy_mtx_ensure_initialized(mutex);
-    return SleepConditionVariableCS(cond, mutex, INFINITE) ? 0 : -1;
+    return SleepConditionVariableCS(cond, &mutex->cs, INFINITE) ? 0 : -1;
 }
 
 int airy_cond_timedwait(airy_cond_t *cond, airy_mtx_t *mutex, uint32_t timeout_ms)
 {
     airy_mtx_ensure_initialized(mutex);
-    BOOL result = SleepConditionVariableCS(cond, mutex, timeout_ms);
+    BOOL result = SleepConditionVariableCS(cond, &mutex->cs, timeout_ms);
     if (!result) {
         DWORD err = GetLastError();
         if (err == ERROR_TIMEOUT) {

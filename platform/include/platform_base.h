@@ -179,7 +179,10 @@ static inline void airy_platform_explicit_bzero(void *s, size_t n)
 #if AIRY_PLATFORM_WINDOWS
 typedef HANDLE airy_thread_t;
 typedef DWORD airy_thread_id_t;
-typedef CRITICAL_SECTION airy_mtx_t;
+typedef struct {
+    CRITICAL_SECTION cs;
+    volatile LONG magic;
+} airy_mtx_t;
 typedef CONDITION_VARIABLE airy_cond_t;
 typedef DWORD airy_pid_t;
 typedef SOCKET airy_sock_t;
