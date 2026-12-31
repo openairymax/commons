@@ -79,7 +79,7 @@ static int test_error_strings(void)
     return 0;
 }
 
-static void *stats_race_worker(void *arg)
+static void *err_race_worker(void *arg)
 {
     (void)arg;
     for (int i = 0; i < 200; i++) {
@@ -97,7 +97,7 @@ static int test_error_stats_thread_safety(void)
 
     airy_thread_t th[8];
     for (int i = 0; i < 8; i++) {
-        TEST_ASSERT(airy_platform_thread_create(&th[i], stats_race_worker, NULL) == 0,
+        TEST_ASSERT(airy_platform_thread_create(&th[i], err_race_worker, NULL) == 0,
                     "error stats race thread must start");
     }
     for (int i = 0; i < 8; i++) {
