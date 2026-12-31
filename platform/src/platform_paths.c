@@ -31,6 +31,7 @@ static char g_data_dir[AIRY_PATH_MAX];
 static char g_tmp_dir[AIRY_PATH_MAX];
 static char g_cache_dir[AIRY_PATH_MAX];
 static char g_workspace_dir[AIRY_PATH_MAX];
+static char g_exe_name[AIRY_PATH_MAX];
 
 static void paths_one(const char *subdir, char *out, size_t out_size)
 {
@@ -272,6 +273,19 @@ static int paths_default(char *out, size_t out_size)
     return 0;
 }
 
+/* 可执行文件名在 paths_ensure 的临界区内一次性解析：旧实现每次调用都
+ * 往共享的 static 缓冲写入，多线程并发解析会互相覆盖。 */
+static void paths_exe_name(void)
+{
+    char exe[AIRY_PATH_MAX];
+    if (!paths_self_exe(exe, sizeof(exe))) {
+        g_exe_name[0] = '\0';
+        return;
+    }
+    char *base = paths_last_sep(exe);
+    snprintf(g_exe_name, sizeof(g_exe_name), "%s", base ? base + 1 : exe);
+}
+
 static void paths_ensure(void)
 {
     if (atomic_load_explicit(&g_paths_initialized, memory_order_acquire))
@@ -287,6 +301,7 @@ static void paths_ensure(void)
             paths_tmp_home(g_home_dir, sizeof(g_home_dir));
         }
         paths_all();
+        paths_exe_name();
         atomic_store_explicit(&g_paths_initialized, 1, memory_order_release);
     }
     airy_mtx_unlock(&g_paths_lock);
@@ -342,17 +357,8 @@ const char *airy_log_dir(void)
  * 解析失败返回空串（调用方据此跳过按进程名命名的落盘）。 */
 const char *airy_exe_name(void)
 {
-    static char s_name[AIRY_PATH_MAX];
-    char exe[AIRY_PATH_MAX];
-
     paths_ensure();
-    if (!paths_self_exe(exe, sizeof(exe))) {
-        s_name[0] = '\0';
-        return s_name;
-    }
-    char *base = paths_last_sep(exe);
-    snprintf(s_name, sizeof(s_name), "%s", base ? base + 1 : exe);
-    return s_name;
+    return g_exe_name;
 }
 
 const char *airy_config_dir(void)
