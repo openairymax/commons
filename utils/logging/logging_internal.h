@@ -89,6 +89,7 @@ log_file_state_t *log_internal_file_state(void);
 bool log_internal_is_terminal(int fd);
 /* 行格式化单源（console/file 共用）：color 为渲染策略参数，console 传
  * 颜色探测结果，file 传 false（日志文件不得混入 ANSI 转义序列）。 */
+size_t log_internal_format_json(const log_record_t *record, char *buffer, size_t buffer_size);
 size_t log_internal_format_message(const log_record_t *record, char *buffer, size_t buffer_size,
                                    bool color);
 

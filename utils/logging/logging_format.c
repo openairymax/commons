@@ -24,7 +24,7 @@
 #define ANSI_BG_RED "\033[41m"
 
 static const char *LEVEL_COLORS[] = {
-    ANSI_GRAY, ANSI_BLUE, ANSI_YELLOW, ANSI_RED, ANSI_MAGENTA,
+    ANSI_GRAY, ANSI_BLUE, ANSI_YELLOW, ANSI_RED, ANSI_MAGENTA, ANSI_CYAN, ANSI_BG_RED,
 };
 
 bool log_internal_is_terminal(int fd)
@@ -60,6 +60,53 @@ static int fmt_append(char *buffer, size_t buffer_size, int len, const char *fmt
         return -1;
     len += n;
     return ((size_t)len >= buffer_size) ? (int)buffer_size - 1 : len;
+}
+
+static int json_esc(char *out, size_t cap, int len, const char *s)
+{
+    if (!s)
+        s = "";
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\')
+            len = fmt_append(out, cap, len, "\\%c", c);
+        else if (c == '\n')
+            len = fmt_append(out, cap, len, "\\n");
+        else if (c == '\r')
+            len = fmt_append(out, cap, len, "\\r");
+        else if (c == '\t')
+            len = fmt_append(out, cap, len, "\\t");
+        else if (c < 0x20)
+            len = fmt_append(out, cap, len, "\\u%04x", c);
+        else
+            len = fmt_append(out, cap, len, "%c", c);
+        if (len < 0)
+            return -1;
+    }
+    return len;
+}
+
+size_t log_internal_format_json(const log_record_t *record, char *buffer, size_t buffer_size)
+{
+    if (!record || !buffer || buffer_size == 0)
+        return 0;
+    int len = fmt_append(buffer, buffer_size, 0, "{\"ts\":%llu,\"level\":\"%s\",\"module\":\"",
+                         (unsigned long long)record->timestamp,
+                         log_level_to_string(record->level));
+    len = json_esc(buffer, buffer_size, len, record->module);
+    if (len < 0)
+        return 0;
+    len = fmt_append(buffer, buffer_size, len, "\",\"pid\":%u,\"msg\":\"",
+                     (unsigned)record->process_id);
+    len = json_esc(buffer, buffer_size, len, record->message);
+    if (len < 0)
+        return 0;
+    len = fmt_append(buffer, buffer_size, len, "\",\"trace_id\":\"");
+    len = json_esc(buffer, buffer_size, len, record->trace_id);
+    if (len < 0)
+        return 0;
+    len = fmt_append(buffer, buffer_size, len, "\"}\n");
+    return len < 0 ? 0 : (size_t)len;
 }
 
 size_t log_internal_format_message(const log_record_t *record, char *buffer, size_t buffer_size,

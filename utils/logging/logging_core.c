@@ -17,7 +17,8 @@
 static AIRY_THREAD_LOCAL char g_tls_trace_id[128] = {0};
 static AIRY_THREAD_LOCAL char g_tls_span_id[64] = {0};
 
-static const char *LEVEL_NAMES[] = {"DEBUG", "INFO", "WARN", "ERROR", "FATAL"};
+static const char *LEVEL_NAMES[] = {"DEBUG", "INFO", "WARN", "ERROR", "FATAL", "AUDIT",
+                                    "CRITICAL"};
 
 static const size_t LEVEL_NAMES_COUNT = sizeof(LEVEL_NAMES) / sizeof(LEVEL_NAMES[0]);
 
@@ -25,7 +26,7 @@ static bool g_log_use_color = true;
 
 static const log_level_t DEFAULT_LOG_LEVEL = LOG_LEVEL_INFO;
 
-static const log_format_t DEFAULT_LOG_FORMAT = LOG_FORMAT_TEXT;
+static const log_format_t DEFAULT_LOG_FORMAT = LOG_FORMAT_JSON;
 
 static logging_state_t g_logging_state = {.initialized = false, .module_level_count = 0};
 
@@ -279,8 +280,14 @@ static void log_write_core(log_level_t level, const char *module, int line,
 
     bool colored = log_internal_color_enabled();
     char formatted_buffer[MAX_MESSAGE_LEN * 2];
-    size_t formatted_len = log_internal_format_message(&record, formatted_buffer,
-                                                       sizeof(formatted_buffer), colored);
+    size_t formatted_len;
+    if (g_logging_state.manager.format == LOG_FORMAT_JSON) {
+        formatted_len = log_internal_format_json(&record, formatted_buffer,
+                                                 sizeof(formatted_buffer));
+    } else {
+        formatted_len = log_internal_format_message(&record, formatted_buffer,
+                                                    sizeof(formatted_buffer), colored);
+    }
 
     if (formatted_len > 0) {
         fwrite(formatted_buffer, 1, formatted_len, stderr);

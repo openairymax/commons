@@ -80,12 +80,12 @@ extern "C" {
 /**
  * @brief Log level enumeration
  *
- * Defines 5 log levels following the Syslog standard, supporting
+ * Defines 7 log levels following the Syslog standard, supporting
  * fine-grained log control.
  *
  * A-ULP SSoT (S-2 收敛, 2026-08-14): 本枚举与 [SC] 共享契约头
  * airymax/log_types.h 的 enum airy_log_level 数值严格一致
- * （DEBUG=0/INFO=1/WARN=2/ERROR=3/FATAL=4），作为用户态内部实现类型；
+ * （DEBUG=0/INFO=1/WARN=2/ERROR=3/FATAL=4/AUDIT=5/CRITICAL=6）；
  * 跨态契约（Ring Buffer/printk）以 airy_log_record 128B 固定格式为准。
  */
 typedef enum {
@@ -104,8 +104,11 @@ typedef enum {
 
     LOG_LEVEL_FATAL = 4,
 
+    LOG_LEVEL_AUDIT = 5,
 
-    LOG_LEVEL_COUNT = 5
+    LOG_LEVEL_CRITICAL = 6,
+
+    LOG_LEVEL_COUNT = 7
 } log_level_t;
 
 /**
