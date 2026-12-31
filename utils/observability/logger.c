@@ -24,25 +24,21 @@
 #include "logger.h"
 
 #include "logging.h"
+#include "../logging/logging_internal.h"
 
-#include <stdatomic.h>
 #include <stdint.h>
 #include <stdarg.h>
 
 /**
  * @brief One-time log module initialization.
  *
- * Uses atomic CAS so log_init runs exactly once across threads.
- * Replaces the old ensure_compat_initialized + logging_compat_init
- * two-layer call chain in logging_compat.c.
+ * 以 log_internal_ready() 的 acquire 读作为快路径：未就绪则进入 log_init
+ * （内部由生命周期锁串行化并幂等）。不再维护独立的 CAS 标志——那种先
+ * 置位再初始化的写法会让其他线程看到“已初始化”而对未就绪的状态写入。
  */
 static void ensure_log_initialized(void)
 {
-    static atomic_int initialized = 0;
-    int expected = 0;
-    /* once-init（0.1.6f 强化）：CAS 成功 acq_rel 发布，失败 relaxed 即可 */
-    if (atomic_compare_exchange_strong_explicit(&initialized, &expected, 1, memory_order_acq_rel,
-                                                memory_order_relaxed)) {
+    if (!log_internal_ready()) {
         log_init(NULL);
     }
 }

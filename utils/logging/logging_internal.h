@@ -53,6 +53,16 @@
  * InitializeCriticalSection 正在使用的互斥量（Windows 报 0xc0000264）。 */
 extern atomic_int g_log_life;
 
+/* 生命周期就绪标志：log_init 完成全部状态与文件后端初始化后才以
+ * release 发布，写路径以 acquire 读取；避免对非原子 initialized /
+ * fs->mutex_init 的跨线程裸读。 */
+extern atomic_int g_log_ready;
+
+static inline bool log_internal_ready(void)
+{
+    return atomic_load_explicit(&g_log_ready, memory_order_acquire) != 0;
+}
+
 static inline void log_life_lock(void)
 {
     while (atomic_exchange(&g_log_life, 1) == 1)

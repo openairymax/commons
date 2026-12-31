@@ -26,6 +26,7 @@ static const size_t LEVEL_NAMES_COUNT = sizeof(LEVEL_NAMES) / sizeof(LEVEL_NAMES
 
 static bool g_log_use_color = true;
 atomic_int g_log_life = 0;
+atomic_int g_log_ready = 0;
 
 static const log_level_t DEFAULT_LOG_LEVEL = LOG_LEVEL_INFO;
 
@@ -223,6 +224,7 @@ int log_init(const log_config_t *manager)
     }
 
     g_logging_state.initialized = true;
+    atomic_store_explicit(&g_log_ready, 1, memory_order_release);
     log_life_unlock();
 
     return 0;
@@ -266,7 +268,7 @@ static uint64_t log_mono_now(void)
 static void log_write_core(log_level_t level, const char *module, int line,
                            const char *fmt, va_list args)
 {
-    if (!g_logging_state.initialized) {
+    if (!atomic_load_explicit(&g_log_ready, memory_order_acquire)) {
         log_init(NULL);
     }
 
@@ -484,6 +486,7 @@ void log_cleanup(void)
     g_logging_state.module_level_count = 0;
 
     g_logging_state.initialized = false;
+    atomic_store_explicit(&g_log_ready, 0, memory_order_release);
 
     airy_mtx_unlock(&g_logging_state.mutex);
     airy_mtx_destroy(&g_logging_state.mutex);
