@@ -206,8 +206,15 @@ int airy_mtx_init_ex(airy_mtx_t *mutex, bool recursive)
     (void)recursive;
     if (!mutex)
         return -1;
-    InitializeCriticalSection(&mutex->cs);
-    InterlockedExchange(&mutex->magic, AIRY_MTX_INIT_REC);
+    /* 显式初始化与 airy_mtx_lock() 的惰性初始化共用守卫锁，并按 magic
+     * 保持幂等：对已初始化的临界区绝不再次 Initialize，否则会清零
+     * OwnerThread，使持锁线程在 Leave 时报 0xC0000264。 */
+    AcquireSRWLockExclusive(&g_airy_mtx_lazy_guard);
+    if (airy_mtx_magic(mutex) == 0) {
+        InitializeCriticalSection(&mutex->cs);
+        InterlockedExchange(&mutex->magic, AIRY_MTX_INIT_REC);
+    }
+    ReleaseSRWLockExclusive(&g_airy_mtx_lazy_guard);
     return 0;
 }
 
@@ -256,10 +263,14 @@ int airy_mtx_timed(airy_mtx_t *mutex, uint32_t timeout_ms)
 
 void airy_mtx_destroy(airy_mtx_t *mutex)
 {
-    if (!mutex || airy_mtx_magic(mutex) == 0)
+    if (!mutex)
         return;
-    DeleteCriticalSection(&mutex->cs);
-    InterlockedExchange(&mutex->magic, 0);
+    AcquireSRWLockExclusive(&g_airy_mtx_lazy_guard);
+    if (airy_mtx_magic(mutex) != 0) {
+        DeleteCriticalSection(&mutex->cs);
+        InterlockedExchange(&mutex->magic, 0);
+    }
+    ReleaseSRWLockExclusive(&g_airy_mtx_lazy_guard);
 }
 
 airy_mtx_t *airy_mtx_create(void)

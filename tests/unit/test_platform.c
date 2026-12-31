@@ -162,6 +162,12 @@ static int test_thread_primitives(void)
     ret = airy_mtx_lock(&mutex);
     TEST_ASSERT(ret == 0, "Mutex lock should succeed");
 
+#if defined(_WIN32)
+    /* 对已持有的互斥量再次显式初始化必须幂等：不得重置活跃临界区 */
+    ret = airy_mtx_init(&mutex);
+    TEST_ASSERT(ret == 0, "Idempotent mutex init should succeed");
+#endif
+
     ret = airy_mtx_unlock(&mutex);
     TEST_ASSERT(ret == 0, "Mutex unlock should succeed");
 
