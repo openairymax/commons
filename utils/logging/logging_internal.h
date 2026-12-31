@@ -58,10 +58,8 @@ extern atomic_int g_log_life;
  * fs->mutex_init 的跨线程裸读。 */
 extern atomic_int g_log_ready;
 
-static inline bool log_internal_ready(void)
-{
-    return atomic_load_explicit(&g_log_ready, memory_order_acquire) != 0;
-}
+#define log_internal_ready() \
+    (atomic_load_explicit(&g_log_ready, memory_order_acquire) != 0)
 
 static inline void log_life_lock(void)
 {
