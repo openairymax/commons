@@ -13,6 +13,7 @@
 #include "atomic_compat.h"
 #include "error.h"
 #include "log_sanitizer.h"
+#include "platform.h"
 #include "svc_logger.h"
 
 #include <ctype.h>
@@ -31,47 +32,57 @@ static sensitive_field_t *g_patterns = NULL;
 static size_t g_pattern_count = 0;
 static size_t g_pattern_capacity = 0;
 static airy_mtx_t g_mutex;
-static atomic_int g_mutex_initialized = 0;
-
-static void ensure_mutex_init(void)
-{
-    int expected = 0;
-    if (atomic_compare_exchange_strong_explicit(&g_mutex_initialized, &expected, 1,
-                                                memory_order_seq_cst, memory_order_seq_cst)) {
-        airy_mtx_init(&g_mutex);
-    }
-}
+static airy_once_t g_mutex_once = AIRY_ONCE_INIT;
 static atomic_int g_initialized = 0;
 
 #define DEFAULT_REPLACEMENT "***"
 #define MAX_LINE_LENGTH 4096
+#define DEFAULT_PATTERN_CAPACITY 32
+
+static void sanitizer_mutex_init(void)
+{
+    (void)airy_mtx_init(&g_mutex);
+}
+
+/* 互斥量用一次性语义初始化：CAS 提前发布标志会让后到线程对未初始化
+ *（macOS 上非全零合法值）的互斥量加锁，再与胜者 pthread_mutex_init /
+ * InitializeCriticalSection 相撞。 */
+static void ensure_mutex_init(void)
+{
+    airy_call_once(&g_mutex_once, sanitizer_mutex_init);
+}
 
 /** @brief Thread-safe initialization. */
 static void ensure_initialized(void)
 {
-    if (g_initialized)
+    if (atomic_load_explicit(&g_initialized, memory_order_acquire))
         return;
 
     ensure_mutex_init();
     airy_mtx_lock(&g_mutex);
-    if (g_initialized) {
+    if (!atomic_load_explicit(&g_initialized, memory_order_acquire)) {
+        size_t cap = DEFAULT_PATTERN_CAPACITY;
+        sensitive_field_t *patterns = AIRY_CALLOC(cap, sizeof(sensitive_field_t));
+        size_t defs = sizeof(default_patterns) / sizeof(default_patterns[0]);
+        if (patterns) {
+            for (size_t i = 0; i < defs; i++)
+                patterns[i] = default_patterns[i];
+            g_patterns = patterns;
+            g_pattern_count = defs;
+            g_pattern_capacity = cap;
+        } else {
+            g_patterns = NULL;
+            g_pattern_count = 0;
+            g_pattern_capacity = 0;
+        }
+        /* 先发布 initialized 再解锁，最后才允许打日志：若在持锁时记
+         * SVC_LOG_*，日志路径会回调 sanitize_core 重新加锁而死锁。 */
+        atomic_store_explicit(&g_initialized, 1, memory_order_release);
         airy_mtx_unlock(&g_mutex);
+        if (!patterns)
+            SVC_LOG_ERROR("C-L02: SANITIZER: ALLOC-FAIL capacity=%zu", cap);
         return;
     }
-
-    g_pattern_capacity = 32;
-    g_patterns = AIRY_CALLOC(g_pattern_capacity, sizeof(sensitive_field_t));
-    if (!g_patterns) {
-        SVC_LOG_ERROR("C-L02: SANITIZER: ALLOC-FAIL capacity=%zu", g_pattern_capacity);
-        airy_mtx_unlock(&g_mutex);
-        return;
-    }
-
-    for (size_t i = 0; i < sizeof(default_patterns) / sizeof(default_patterns[0]); i++) {
-        g_patterns[g_pattern_count++] = default_patterns[i];
-    }
-
-    g_initialized = 1;
     airy_mtx_unlock(&g_mutex);
 }
 
@@ -177,10 +188,13 @@ static int sanitize_core(const char *message, char *buffer, size_t buffer_size)
     }
 
     ensure_initialized();
+    airy_mtx_lock(&g_mutex);
 
     char *out = buffer;
     char *out_end = buffer + buffer_size - 1;
     const char *pos = message;
+    bool overflow = false;
+    size_t needed_fail = 0;
 
     while (*pos && out < out_end) {
         bool matched = false;
@@ -201,10 +215,9 @@ static int sanitize_core(const char *message, char *buffer, size_t buffer_size)
             size_t needed = field_name_len + 1 + repl_len + 1;
             if ((size_t)(out_end - out) < needed) {
                 *out = '\0';
-                SVC_LOG_ERROR("C-L02: SANITIZER: SANITIZE-FAIL reason=overflow buffer_size=%zu "
-                              "needed=%zu",
-                              buffer_size, needed);
-                return AIRY_ERR_OVERFLOW;
+                overflow = true;
+                needed_fail = needed;
+                break;
             }
 
             __builtin_memcpy(out, pos, field_name_len);
@@ -221,12 +234,27 @@ static int sanitize_core(const char *message, char *buffer, size_t buffer_size)
             matched = true;
             break;
         }
+        if (overflow)
+            break;
         if (!matched)
             *out++ = *pos++;
     }
 
-    *out = '\0';
-    return (int)(out - buffer);
+    int result;
+    if (overflow) {
+        result = AIRY_ERR_OVERFLOW;
+    } else {
+        *out = '\0';
+        result = (int)(out - buffer);
+    }
+    airy_mtx_unlock(&g_mutex);
+
+    if (overflow) {
+        SVC_LOG_ERROR("C-L02: SANITIZER: SANITIZE-FAIL reason=overflow buffer_size=%zu "
+                      "needed=%zu",
+                      buffer_size, needed_fail);
+    }
+    return result;
 }
 
 void log_sanitizer_init(size_t max_fields)
@@ -238,15 +266,15 @@ void log_sanitizer_init(size_t max_fields)
         AIRY_FREE(g_patterns);
     }
 
-    g_pattern_capacity = max_fields > 0 ? max_fields : 32;
-    g_patterns = AIRY_CALLOC(g_pattern_capacity, sizeof(sensitive_field_t));
+    size_t cap = max_fields > 0 ? max_fields : DEFAULT_PATTERN_CAPACITY;
+    g_patterns = AIRY_CALLOC(cap, sizeof(sensitive_field_t));
     g_pattern_count = 0;
+    g_pattern_capacity = g_patterns ? cap : 0;
 
     if (!g_patterns) {
         /* 分配失败：不得进入下面的写入循环（对 NULL 下标写会崩溃），
          * 以零模式降级：后续脱敏按"无命中"处理。 */
-        g_pattern_capacity = 0;
-        g_initialized = 1;
+        atomic_store_explicit(&g_initialized, 1, memory_order_release);
         airy_mtx_unlock(&g_mutex);
         SVC_LOG_ERROR("C-L02: SANITIZER: allocation failed, running without patterns");
         return;
@@ -258,11 +286,12 @@ void log_sanitizer_init(size_t max_fields)
         }
     }
 
-    g_initialized = 1;
+    atomic_store_explicit(&g_initialized, 1, memory_order_release);
+    size_t count = g_pattern_count;
+    size_t capacity = g_pattern_capacity;
     airy_mtx_unlock(&g_mutex);
 
-    SVC_LOG_INFO("C-L02: SANITIZER: INIT count=%zu capacity=%zu", g_pattern_count,
-                 g_pattern_capacity);
+    SVC_LOG_INFO("C-L02: SANITIZER: INIT count=%zu capacity=%zu", count, capacity);
 }
 
 void log_sanitizer_destroy(void)
@@ -276,11 +305,11 @@ void log_sanitizer_destroy(void)
     }
     g_pattern_count = 0;
     g_pattern_capacity = 0;
-    g_initialized = 0;
+    atomic_store_explicit(&g_initialized, 0, memory_order_release);
 
+    /* 静态互斥量活到进程结束：销毁它会让并发中的 sanitize_core 落到
+     * 已删除/未初始化的锁上；下次脱敏时 ensure_initialized 重建默认表。 */
     airy_mtx_unlock(&g_mutex);
-    airy_mtx_destroy(&g_mutex);
-    g_mutex_initialized = 0;
     SVC_LOG_INFO("C-L02: SANITIZER: DESTROY");
 }
 
@@ -289,14 +318,15 @@ bool log_sanitizer_add_pattern(const char *pattern, const char *replacement)
     if (!pattern)
         return false;
 
-    ensure_mutex_init();
-    airy_mtx_lock(&g_mutex);
     ensure_initialized();
+    airy_mtx_lock(&g_mutex);
 
     if (g_pattern_count >= g_pattern_capacity) {
-        SVC_LOG_ERROR("C-L02: SANITIZER: ADD-PATTERN-FAIL pattern=%s count=%zu capacity=%zu",
-                      pattern, g_pattern_count, g_pattern_capacity);
+        size_t count = g_pattern_count;
+        size_t capacity = g_pattern_capacity;
         airy_mtx_unlock(&g_mutex);
+        SVC_LOG_ERROR("C-L02: SANITIZER: ADD-PATTERN-FAIL pattern=%s count=%zu capacity=%zu",
+                      pattern, count, capacity);
         return false;
     }
 
@@ -347,13 +377,16 @@ bool log_contains_sensitive(const char *message)
         return false;
 
     ensure_initialized();
-
+    airy_mtx_lock(&g_mutex);
+    bool found = false;
     for (size_t i = 0; i < g_pattern_count; i++) {
         if (find_pattern(message, &g_patterns[i])) {
-            return true;
+            found = true;
+            break;
         }
     }
-    return false;
+    airy_mtx_unlock(&g_mutex);
+    return found;
 }
 
 const sensitive_field_t *log_get_default_patterns(size_t *count)
