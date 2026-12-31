@@ -43,11 +43,31 @@
 #include "string_compat.h"
 
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <time.h>
 #include "../error/error.h"
 
 #define MAX_MESSAGE_LEN 4096
+
+/* 日志生命周期锁：并发首写会同时抵达 log_init，未串行化时会重复
+ * InitializeCriticalSection 正在使用的互斥量（Windows 报 0xc0000264）。 */
+static inline atomic_int *log_life_flag(void)
+{
+    static atomic_int flag = 0;
+    return &flag;
+}
+
+static inline void log_life_lock(void)
+{
+    while (atomic_exchange(log_life_flag(), 1) == 1)
+        airy_sleep_ms(1);
+}
+
+static inline void log_life_unlock(void)
+{
+    atomic_store(log_life_flag(), 0);
+}
 
 /* ==================== Shared state layout ==================== */
 

@@ -58,6 +58,28 @@
 static int passed_tests = 0;
 static int failed_tests = 0;
 
+static void *lazy_worker(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < 50; i++)
+        AIRY_LOG_INFO("concurrent lazy init probe");
+    return NULL;
+}
+
+static int test_lazy_race(void)
+{
+    log_cleanup();
+    airy_thread_t th[8];
+    for (int i = 0; i < 8; i++)
+        TEST_ASSERT(airy_thread_create(&th[i], lazy_worker, NULL) == 0,
+                    "logger race thread must start");
+    for (int i = 0; i < 8; i++)
+        airy_thread_join(th[i], NULL);
+    TEST_ASSERT(log_internal_state()->initialized, "logger must be initialized once");
+    log_cleanup();
+    return 0;
+}
+
 /* 0.1.21 P0-1：AIRY_LOG_DIR 必须在 C 侧日志实现真正生效。旧实现里
  * platform_paths 只把解析值 setenv 回写，log_init 从不读该变量，直接
  * 启动（无 supervisor 重定向）的进程落盘位置与启动器/监督者读取根分裂。
@@ -179,6 +201,7 @@ int main(void)
     TEST_RUN(test_trace_id);
     TEST_RUN(test_json_contract);
     TEST_RUN(test_log_sanitize_out);
+    TEST_RUN(test_lazy_race);
 
     printf("\n===========================================\n");
     printf("  测试结果：%d 通过，%d 失败\n", passed_tests, failed_tests);

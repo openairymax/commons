@@ -152,11 +152,14 @@ static bool log_color_from_env(void)
 
 int log_init(const log_config_t *manager)
 {
+    log_life_lock();
     if (g_logging_state.initialized) {
+        log_life_unlock();
         return 0;
     }
 
     if (airy_mtx_init(&g_logging_state.mutex) != 0) {
+        log_life_unlock();
         return AIRY_EINVAL;
     }
 
@@ -224,6 +227,7 @@ int log_init(const log_config_t *manager)
     }
 
     g_logging_state.initialized = true;
+    log_life_unlock();
 
     return 0;
 }
@@ -467,7 +471,9 @@ void log_flush(void)
 
 void log_cleanup(void)
 {
+    log_life_lock();
     if (!g_logging_state.initialized) {
+        log_life_unlock();
         return;
     }
 
@@ -489,4 +495,5 @@ void log_cleanup(void)
     log_internal_file_cleanup();
 
     AIRY_MEMSET(&g_logging_state, 0, sizeof(g_logging_state));
+    log_life_unlock();
 }
