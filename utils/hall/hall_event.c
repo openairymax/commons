@@ -89,14 +89,14 @@ static int hall_hex_val(char c)
 int hall_comp_enc(const char *in, char *out, size_t cap)
 {
     static const char hex[] = "0123456789ABCDEF";
+    static const char safe_set[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
     if (!in || !out || !cap || !in[0])
         return -1;
     size_t j = 0;
     for (size_t i = 0; in[i]; i++) {
         unsigned char c = (unsigned char)in[i];
-        int safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-                   (c >= '0' && c <= '9') || c == '_' || c == '-';
-        if (safe) {
+        if (c && strchr(safe_set, (int)c)) {
             if (j + 1 >= cap)
                 return -1;
             out[j++] = (char)c;
@@ -145,17 +145,33 @@ const char *hall_roles_of(const char *category)
     return EVT_ROLES_EXEC;
 }
 
-int hall_evt_name(char *out, size_t sz, const hall_evt_t *evt)
+static int evt_name_valid(const hall_evt_t *evt)
 {
-    if (!out || sz == 0 || !evt || !evt->tenant || !evt->task || !evt->category || !evt->ts_utc)
-        return -1;
+    if (!evt->tenant || !evt->task || !evt->category || !evt->ts_utc)
+        return 0;
     if (!hall_comp_valid(evt->tenant) || !hall_comp_valid(evt->task) ||
         !hall_comp_valid(evt->category))
+        return 0;
+    return 1;
+}
+
+static int evt_name_enc(const hall_evt_t *evt, char *t, char *k, char *c)
+{
+    if (hall_comp_enc(evt->tenant, t, HALL_EVT_ID_MAX / 2) != 0 ||
+        hall_comp_enc(evt->task, k, HALL_EVT_ID_MAX / 2) != 0 ||
+        hall_comp_enc(evt->category, c, HALL_EVT_ID_MAX / 2) != 0)
+        return -1;
+    return 0;
+}
+
+int hall_evt_name(char *out, size_t sz, const hall_evt_t *evt)
+{
+    if (!out || sz == 0 || !evt)
+        return -1;
+    if (!evt_name_valid(evt))
         return -1;
     char enc_t[HALL_EVT_ID_MAX / 2], enc_k[HALL_EVT_ID_MAX / 2], enc_c[HALL_EVT_ID_MAX / 2];
-    if (hall_comp_enc(evt->tenant, enc_t, sizeof(enc_t)) != 0 ||
-        hall_comp_enc(evt->task, enc_k, sizeof(enc_k)) != 0 ||
-        hall_comp_enc(evt->category, enc_c, sizeof(enc_c)) != 0)
+    if (evt_name_enc(evt, enc_t, enc_k, enc_c) != 0)
         return -1;
     int n = snprintf(out, sz, "%s.%s.%s.%s.%04u.json", enc_t, enc_k, enc_c, evt->ts_utc,
                      evt->seq);
@@ -205,6 +221,10 @@ unsigned long hall_evt_seq(const char *name)
     return v;
 }
 
+static const char g_esc_ch[256][3] = {
+    ['\n'] = "\\n", ['\r'] = "\\r", ['\t'] = "\\t", ['"'] = "\\\"", ['\\'] = "\\\\"
+};
+
 static int evt_json_esc(const char *in, char *out, size_t cap)
 {
     if (!in || !out || !cap)
@@ -212,36 +232,54 @@ static int evt_json_esc(const char *in, char *out, size_t cap)
     size_t j = 0;
     for (size_t i = 0; in[i]; i++) {
         unsigned char c = (unsigned char)in[i];
-        const char *esc = NULL;
-        if (c == '"')
-            esc = "\\\"";
-        else if (c == '\\')
-            esc = "\\\\";
-        else if (c == '\n')
-            esc = "\\n";
-        else if (c == '\r')
-            esc = "\\r";
-        else if (c == '\t')
-            esc = "\\t";
-        if (esc) {
+        const char *esc = g_esc_ch[c];
+        if (esc[0]) {
             if (j + 2 >= cap)
                 return -1;
             out[j++] = esc[0];
             out[j++] = esc[1];
-        } else if (c < 0x20) {
+            continue;
+        }
+        if (c < 0x20) {
             if (j + 6 >= cap)
                 return -1;
             int n = snprintf(out + j, cap - j, "\\u%04x", c);
             if (n != 6)
                 return -1;
             j += (size_t)n;
-        } else {
-            if (j + 1 >= cap)
-                return -1;
-            out[j++] = (char)c;
+            continue;
         }
+        if (j + 1 >= cap)
+            return -1;
+        out[j++] = (char)c;
     }
     out[j] = '\0';
+    return 0;
+}
+
+typedef struct {
+    char id[HALL_EVT_ID_MAX * 2];
+    char tenant[256];
+    char task[256];
+    char category[256];
+    char node[256];
+    char owner[128];
+    char prev[HALL_EVT_ID_MAX * 2];
+} evt_esc_t;
+
+static int evt_esc_all(const hall_evt_t *evt, const char *id, evt_esc_t *e)
+{
+    const char *node = evt->node ? evt->node : "";
+    const char *owner = (evt->owner && evt->owner[0]) ? evt->owner : EVT_OWNER;
+    const char *prev = evt->prev ? evt->prev : "";
+    const char *src[7] = {id, evt->tenant, evt->task, evt->category, node, owner, prev};
+    char *dst[7] = {e->id, e->tenant, e->task, e->category, e->node, e->owner, e->prev};
+    const size_t cap[7] = {sizeof(e->id),  sizeof(e->tenant), sizeof(e->task), sizeof(e->category),
+                           sizeof(e->node), sizeof(e->owner),  sizeof(e->prev)};
+    for (size_t i = 0; i < 7; i++) {
+        if (evt_json_esc(src[i], dst[i], cap[i]) != 0)
+            return -1;
+    }
     return 0;
 }
 
@@ -252,17 +290,8 @@ int hall_evt_build(const hall_evt_t *evt, char *out, size_t out_sz)
     char id[HALL_EVT_ID_MAX];
     if (hall_evt_name(id, sizeof(id), evt) != 0)
         return -1;
-    char e_id[HALL_EVT_ID_MAX * 2], e_tenant[256], e_task[256], e_cat[256];
-    char e_node[256], e_owner[128], e_prev[HALL_EVT_ID_MAX * 2];
-    const char *node = evt->node ? evt->node : "";
-    const char *owner = (evt->owner && evt->owner[0]) ? evt->owner : EVT_OWNER;
-    if (evt_json_esc(id, e_id, sizeof(e_id)) != 0 ||
-        evt_json_esc(evt->tenant, e_tenant, sizeof(e_tenant)) != 0 ||
-        evt_json_esc(evt->task, e_task, sizeof(e_task)) != 0 ||
-        evt_json_esc(evt->category, e_cat, sizeof(e_cat)) != 0 ||
-        evt_json_esc(node, e_node, sizeof(e_node)) != 0 ||
-        evt_json_esc(owner, e_owner, sizeof(e_owner)) != 0 ||
-        evt_json_esc(evt->prev ? evt->prev : "", e_prev, sizeof(e_prev)) != 0)
+    evt_esc_t e;
+    if (evt_esc_all(evt, id, &e) != 0)
         return -1;
     int n = snprintf(out, out_sz,
                      "{\"file\":{\"id\":\"%s\",\"category\":\"%s\",\"schema\":\"%s\","
@@ -270,8 +299,8 @@ int hall_evt_build(const hall_evt_t *evt, char *out, size_t out_sz)
                      "\"ts_utc\":\"%s\",\"seq\":%u,\"gseq\":%llu,\"prev_file\":\"%s\"},"
                      "\"access\":{\"owner_role\":\"%s\",\"write_roles\":%s,"
                      "\"read_roles\":[\"cognition\"]},\"content\":%s}",
-                     e_id, e_cat, EVT_SCHEMA, e_tenant, e_task, e_node, evt->ts_utc,
-                     evt->seq, evt->gseq, e_prev, e_owner,
+                     e.id, e.category, EVT_SCHEMA, e.tenant, e.task, e.node, evt->ts_utc,
+                     evt->seq, evt->gseq, e.prev, e.owner,
                      hall_roles_of(evt->category), evt->content);
     return (n < 0 || (size_t)n >= out_sz) ? -1 : 0;
 }
