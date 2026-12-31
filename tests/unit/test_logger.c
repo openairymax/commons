@@ -71,10 +71,10 @@ static int test_lazy_race(void)
     log_cleanup();
     airy_thread_t th[8];
     for (int i = 0; i < 8; i++)
-        TEST_ASSERT(airy_thread_create(&th[i], lazy_worker, NULL) == 0,
+        TEST_ASSERT(airy_platform_thread_create(&th[i], lazy_worker, NULL) == 0,
                     "logger race thread must start");
     for (int i = 0; i < 8; i++)
-        airy_thread_join(th[i], NULL);
+        airy_platform_thread_join(th[i], NULL);
     TEST_ASSERT(log_internal_state()->initialized, "logger must be initialized once");
     log_cleanup();
     return 0;
