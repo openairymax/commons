@@ -41,6 +41,12 @@ extern "C" {
 #ifndef AIRY_LOG_LEVEL_FATAL
 #define AIRY_LOG_LEVEL_FATAL 4
 #endif
+#ifndef AIRY_LOG_LEVEL_AUDIT
+#define AIRY_LOG_LEVEL_AUDIT 5
+#endif
+#ifndef AIRY_LOG_LEVEL_CRITICAL
+#define AIRY_LOG_LEVEL_CRITICAL 6
+#endif
 
 #ifndef AIRY_LOG_LEVEL
 #define AIRY_LOG_LEVEL AIRY_LOG_LEVEL_INFO
@@ -70,6 +76,15 @@ void airy_log_write(int level, const char *file, int line, const char *fmt, ...)
 #else
 #define AIRY_LOG_DEBUG(fmt, ...) ((void)0)
 #endif
+#endif
+
+#ifndef AIRY_LOG_AUDIT
+#define AIRY_LOG_AUDIT(fmt, ...) \
+    airy_log_write(AIRY_LOG_LEVEL_AUDIT, __FILE__, __LINE__, fmt, ##__VA_ARGS__)
+#endif
+#ifndef AIRY_LOG_CRITICAL
+#define AIRY_LOG_CRITICAL(fmt, ...) \
+    airy_log_write(AIRY_LOG_LEVEL_CRITICAL, __FILE__, __LINE__, fmt, ##__VA_ARGS__)
 #endif
 
 #ifndef AIRY_LOG_FATAL

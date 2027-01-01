@@ -218,9 +218,9 @@ static int test_async_ring(void)
     TEST_ASSERT(log_internal_state()->manager.async_mode, "async mode must be active");
 
     log_async_set_paused(true);
-    AIRY_LOG_DEBUG("async-drop-1");
-    AIRY_LOG_DEBUG("async-drop-2");
-    AIRY_LOG_DEBUG("async-drop-3");
+    airy_log_write(AIRY_LOG_LEVEL_DEBUG, __FILE__, __LINE__, "async-drop-1");
+    airy_log_write(AIRY_LOG_LEVEL_DEBUG, __FILE__, __LINE__, "async-drop-2");
+    airy_log_write(AIRY_LOG_LEVEL_DEBUG, __FILE__, __LINE__, "async-drop-3");
     TEST_ASSERT(log_async_dropped() == 2, "bounded queue must drop non-critical records");
     log_async_set_paused(false);
     AIRY_LOG_AUDIT("async-audit-1");
