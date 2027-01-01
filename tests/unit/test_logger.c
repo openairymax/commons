@@ -190,6 +190,58 @@ static int test_log_sanitize_out(void)
     return 0;
 }
 
+static int test_async_ring(void)
+{
+    char path[512];
+    const char *tmp = getenv("TMPDIR");
+#if defined(_WIN32)
+    if (!tmp || !tmp[0])
+        tmp = getenv("TEMP");
+#endif
+    if (!tmp || !tmp[0])
+        tmp = "/tmp";
+    snprintf(path, sizeof(path), "%s/airy_async_%ld.log", tmp, (long)TEST_GETPID());
+    remove(path);
+    log_cleanup();
+
+    log_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.level = LOG_LEVEL_DEBUG;
+    cfg.outputs = (1u << LOG_OUTPUT_CONSOLE) | (1u << LOG_OUTPUT_FILE);
+    cfg.format = LOG_FORMAT_JSON;
+    cfg.file_path = path;
+    cfg.max_file_size = 1u << 20;
+    cfg.max_backup_count = 1;
+    cfg.async_mode = true;
+    cfg.async_buffer_size = 1;
+    TEST_ASSERT(log_init(&cfg) == 0, "async logger init failed");
+    TEST_ASSERT(log_internal_state()->manager.async_mode, "async mode must be active");
+
+    log_async_set_paused(true);
+    AIRY_LOG_DEBUG("async-drop-1");
+    AIRY_LOG_DEBUG("async-drop-2");
+    AIRY_LOG_DEBUG("async-drop-3");
+    TEST_ASSERT(log_async_dropped() == 2, "bounded queue must drop non-critical records");
+    log_async_set_paused(false);
+    AIRY_LOG_AUDIT("async-audit-1");
+    AIRY_LOG_AUDIT("async-audit-2");
+    log_flush();
+    TEST_ASSERT(log_async_dropped() == 2, "audit records must never be dropped");
+    log_cleanup();
+
+    FILE *f = fopen(path, "r");
+    TEST_ASSERT(f != NULL, "async log file must exist");
+    char buf[8192];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    buf[n] = '\0';
+    fclose(f);
+    remove(path);
+    TEST_ASSERT(strstr(buf, "async-audit-1") != NULL, "audit-1 missing from file");
+    TEST_ASSERT(strstr(buf, "async-audit-2") != NULL, "audit-2 missing from file");
+    TEST_ASSERT(strstr(buf, "dropped 2 records") != NULL, "drop warning missing from file");
+    return 0;
+}
+
 int main(void)
 {
     printf("===========================================\n");
@@ -202,6 +254,7 @@ int main(void)
     TEST_RUN(test_json_contract);
     TEST_RUN(test_log_sanitize_out);
     TEST_RUN(test_lazy_race);
+    TEST_RUN(test_async_ring);
 
     printf("\n===========================================\n");
     printf("  测试结果：%d 通过，%d 失败\n", passed_tests, failed_tests);

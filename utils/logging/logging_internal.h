@@ -124,4 +124,19 @@ int log_internal_file_open(const char *path);
 void log_internal_file_write(const char *formatted_message, size_t formatted_len);
 void log_internal_file_cleanup(void);
 
+/* ==================== logging_async.c ==================== */
+
+/* 同步输出单条已格式化日志：console 与 file 可分别传入缓冲区。 */
+void log_internal_emit(const char *console_msg, size_t console_len, const char *file_msg,
+                       size_t file_len);
+int log_async_start(size_t capacity);
+void log_async_configure(log_config_t *manager);
+void log_async_stop(void);
+/* 返回 true 表示已接管（入队或按策略丢弃）；false 时调用方回退同步输出。 */
+bool log_async_enqueue(log_level_t level, const char *console_msg, size_t console_len,
+                       const char *file_msg, size_t file_len);
+void log_async_flush(void);
+uint64_t log_async_dropped(void);
+void log_async_set_paused(bool paused);
+
 #endif /* LOGGING_INTERNAL_H */

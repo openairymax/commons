@@ -103,35 +103,6 @@ static bool should_log(log_level_t level, const char *module)
     return true;
 }
 
-const char *log_level_to_string(log_level_t level)
-{
-    if (level >= 0 && level < LEVEL_NAMES_COUNT) {
-        return LEVEL_NAMES[level];
-    }
-    return "UNKNOWN";
-}
-
-log_level_t log_level_from_string(const char *str)
-{
-    if (!str) {
-        return DEFAULT_LOG_LEVEL;
-    }
-
-    for (size_t i = 0; i < LEVEL_NAMES_COUNT; i++) {
-        if (strcasecmp(str, LEVEL_NAMES[i]) == 0) {
-            return (log_level_t)i;
-        }
-    }
-
-    char *endptr;
-    long value = strtol(str, &endptr, 10);
-    if (endptr != str && *endptr == '\0' && value >= 0 && (size_t)value < LEVEL_NAMES_COUNT) {
-        return (log_level_t)value;
-    }
-
-    return DEFAULT_LOG_LEVEL;
-}
-
 /* ==================== Lifecycle ==================== */
 
 static bool log_color_from_env(void)
@@ -223,6 +194,8 @@ int log_init(const log_config_t *manager)
         }
     }
 
+    log_async_configure(&g_logging_state.manager);
+
     g_logging_state.initialized = true;
     atomic_store_explicit(&g_log_ready, 1, memory_order_release);
     log_life_unlock();
@@ -263,6 +236,17 @@ static uint64_t log_mono_now(void)
                                                   memory_order_acquire))
             return now;
     }
+}
+
+void log_internal_emit(const char *console_msg, size_t console_len,
+                       const char *file_msg, size_t file_len)
+{
+    if (console_msg && console_len > 0) {
+        fwrite(console_msg, 1, console_len, stderr);
+        fflush(stderr);
+    }
+    if (file_msg && file_len > 0)
+        log_internal_file_write(file_msg, file_len);
 }
 
 static void log_write_core(log_level_t level, const char *module, int line,
@@ -311,20 +295,22 @@ static void log_write_core(log_level_t level, const char *module, int line,
     }
 
     if (formatted_len > 0) {
-        fwrite(formatted_buffer, 1, formatted_len, stderr);
-        fflush(stderr);
-    }
-
-    if (g_logging_state.manager.outputs & (1 << LOG_OUTPUT_FILE)) {
-        const char *file_msg = formatted_buffer;
-        size_t file_len = formatted_len;
+        const char *file_msg = NULL;
+        size_t file_len = 0;
         char plain_buffer[MAX_MESSAGE_LEN * 2];
-        if (colored) {
-            file_len = log_internal_format_message(&record, plain_buffer,
-                                                   sizeof(plain_buffer), false);
-            file_msg = plain_buffer;
+        if (g_logging_state.manager.outputs & (1 << LOG_OUTPUT_FILE)) {
+            file_msg = formatted_buffer;
+            file_len = formatted_len;
+            if (colored && g_logging_state.manager.format != LOG_FORMAT_JSON) {
+                file_len = log_internal_format_message(&record, plain_buffer,
+                                                       sizeof(plain_buffer), false);
+                file_msg = plain_buffer;
+            }
         }
-        log_internal_file_write(file_msg, file_len);
+        if (!(g_logging_state.manager.async_mode &&
+              log_async_enqueue(level, formatted_buffer, formatted_len, file_msg, file_len))) {
+            log_internal_emit(formatted_buffer, formatted_len, file_msg, file_len);
+        }
     }
 }
 
@@ -458,6 +444,7 @@ size_t log_get_module_info(log_module_info_t *out_info, size_t max_count)
 
 void log_flush(void)
 {
+    log_async_flush();
     fflush(stdout);
     fflush(stderr);
 
@@ -491,6 +478,7 @@ void log_cleanup(void)
     airy_mtx_unlock(&g_logging_state.mutex);
     airy_mtx_destroy(&g_logging_state.mutex);
 
+    log_async_stop();
     log_internal_file_cleanup();
 
     AIRY_MEMSET(&g_logging_state, 0, sizeof(g_logging_state));

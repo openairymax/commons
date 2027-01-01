@@ -166,3 +166,29 @@ size_t log_internal_format_message(const log_record_t *record, char *buffer, siz
 
     return (size_t)len;
 }
+
+const char *log_level_to_string(log_level_t level)
+{
+    size_t count = 0;
+    const char *const *names = log_internal_level_names(&count);
+    if (level >= 0 && (size_t)level < count)
+        return names[level];
+    return "UNKNOWN";
+}
+
+log_level_t log_level_from_string(const char *str)
+{
+    size_t count = 0;
+    const char *const *names = log_internal_level_names(&count);
+    if (!str)
+        return LOG_LEVEL_INFO;
+    for (size_t i = 0; i < count; i++) {
+        if (strcasecmp(str, names[i]) == 0)
+            return (log_level_t)i;
+    }
+    char *endptr = NULL;
+    long value = strtol(str, &endptr, 10);
+    if (endptr != str && *endptr == '\0' && value >= 0 && (size_t)value < count)
+        return (log_level_t)value;
+    return LOG_LEVEL_INFO;
+}

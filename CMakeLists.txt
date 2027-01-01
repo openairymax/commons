@@ -62,6 +62,7 @@ set(SOURCES
     utils/logging/logging_core.c
     utils/logging/logging_format.c
     utils/logging/logging_backend_file.c
+    utils/logging/logging_async.c
     # memory 核心层按功能域拆分：状态机+分配 / 调试核心
     utils/memory/memory_core.c
     utils/memory/memory_debug_core.c
@@ -314,6 +315,7 @@ set_source_files_properties(
     utils/logging/logging_core.c
     utils/logging/logging_format.c
     utils/logging/logging_backend_file.c
+    utils/logging/logging_async.c
     PROPERTIES COMPILE_DEFINITIONS "AIRY_COMPLIANCE_IMPL"
 )
 
