@@ -58,8 +58,7 @@ static void async_warn(uint64_t dropped)
     size_t len = log_fmt_json(&record, buffer, sizeof(buffer));
     if (len == 0)
         return;
-    bool file_out = (log_internal_state()->manager.outputs & (1 << LOG_OUTPUT_FILE)) != 0;
-    log_internal_emit(buffer, len, file_out ? buffer : NULL, file_out ? len : 0);
+    log_internal_emit(buffer, len, buffer, len);
 }
 
 static void *async_worker(void *arg)
@@ -96,32 +95,40 @@ static void *async_worker(void *arg)
 
 int log_async_start(size_t capacity)
 {
-    if (g_async.mutex_ok)
+    /* 同步原语为进程级单例并在停启间复用，避免停机时等待者访问已销毁对象 */
+    if (!g_async.mutex_ok) {
+        if (airy_mtx_init(&g_async.lock) != 0)
+            return AIRY_EINVAL;
+        if (airy_cond_init(&g_async.work) != 0) {
+            airy_mtx_destroy(&g_async.lock);
+            return AIRY_EINVAL;
+        }
+        if (airy_cond_init(&g_async.space) != 0) {
+            airy_cond_destroy(&g_async.work);
+            airy_mtx_destroy(&g_async.lock);
+            return AIRY_EINVAL;
+        }
+        g_async.mutex_ok = true;
+    }
+    airy_mtx_lock(&g_async.lock);
+    if (g_async.running) {
+        airy_mtx_unlock(&g_async.lock);
         return 0;
-    if (capacity == 0)
-        capacity = ASYNC_DEFAULT_CAP;
-    AIRY_MEMSET(&g_async, 0, sizeof(g_async));
-    if (airy_mtx_init(&g_async.lock) != 0)
-        return AIRY_EINVAL;
-    if (airy_cond_init(&g_async.work) != 0) {
-        airy_mtx_destroy(&g_async.lock);
-        return AIRY_EINVAL;
     }
-    if (airy_cond_init(&g_async.space) != 0) {
-        airy_cond_destroy(&g_async.work);
-        airy_mtx_destroy(&g_async.lock);
-        return AIRY_EINVAL;
-    }
-    g_async.mutex_ok = true;
+    g_async.stop = false;
+    g_async.paused = false;
+    g_async.busy = false;
+    g_async.count = 0;
+    g_async.dropped = 0;
+    g_async.head = NULL;
+    g_async.tail = NULL;
+    g_async.capacity = capacity == 0 ? ASYNC_DEFAULT_CAP : capacity;
     g_async.running = true;
-    g_async.capacity = capacity;
+    airy_mtx_unlock(&g_async.lock);
     if (airy_thread_create(&g_async.thread, async_worker, NULL) != 0) {
+        airy_mtx_lock(&g_async.lock);
         g_async.running = false;
-        g_async.mutex_ok = false;
-        airy_cond_destroy(&g_async.space);
-        airy_cond_destroy(&g_async.work);
-        airy_mtx_destroy(&g_async.lock);
-        AIRY_MEMSET(&g_async, 0, sizeof(g_async));
+        airy_mtx_unlock(&g_async.lock);
         return AIRY_EINVAL;
     }
     return 0;
@@ -150,11 +157,6 @@ void log_async_stop(void)
     airy_mtx_unlock(&g_async.lock);
     if (dropped > 0)
         async_warn(dropped);
-
-    airy_cond_destroy(&g_async.space);
-    airy_cond_destroy(&g_async.work);
-    airy_mtx_destroy(&g_async.lock);
-    AIRY_MEMSET(&g_async, 0, sizeof(g_async));
 }
 
 static log_async_node_t *async_node_new(log_level_t level, const char *console_msg,
