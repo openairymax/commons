@@ -194,7 +194,7 @@ int log_init(const log_config_t *manager)
         }
     }
 
-    log_async_configure(&g_logging_state.manager);
+    log_async_cfg(&g_logging_state.manager);
 
     g_logging_state.initialized = true;
     atomic_store_explicit(&g_log_ready, 1, memory_order_release);
@@ -238,8 +238,8 @@ static uint64_t log_mono_now(void)
     }
 }
 
-void log_internal_emit(const char *console_msg, size_t console_len,
-                       const char *file_msg, size_t file_len)
+void log_emit_raw(const char *console_msg, size_t console_len, const char *file_msg,
+                  size_t file_len)
 {
     if (console_msg && console_len > 0) {
         fwrite(console_msg, 1, console_len, stderr);
@@ -308,8 +308,8 @@ static void log_write_core(log_level_t level, const char *module, int line,
             }
         }
         if (!(g_logging_state.manager.async_mode &&
-              log_async_enqueue(level, formatted_buffer, formatted_len, file_msg, file_len))) {
-            log_internal_emit(formatted_buffer, formatted_len, file_msg, file_len);
+              log_async_push(level, formatted_buffer, formatted_len, file_msg, file_len))) {
+            log_emit_raw(formatted_buffer, formatted_len, file_msg, file_len);
         }
     }
 }

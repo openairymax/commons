@@ -58,7 +58,7 @@ static void async_warn(uint64_t dropped)
     size_t len = log_fmt_json(&record, buffer, sizeof(buffer));
     if (len == 0)
         return;
-    log_internal_emit(buffer, len, buffer, len);
+    log_emit_raw(buffer, len, buffer, len);
 }
 
 static void *async_worker(void *arg)
@@ -81,8 +81,8 @@ static void *async_worker(void *arg)
         airy_cond_broadcast(&g_async.space);
         airy_mtx_unlock(&g_async.lock);
 
-        log_internal_emit(node->payload, node->console_len, node->payload + node->console_len,
-                          node->file_len);
+        log_emit_raw(node->payload, node->console_len, node->payload + node->console_len,
+                     node->file_len);
         AIRY_FREE(node);
 
         airy_mtx_lock(&g_async.lock);
@@ -170,9 +170,9 @@ static log_async_node_t *async_node_new(log_level_t level, const char *console_m
     node->level = level;
     node->console_len = console_len;
     node->file_len = file_len;
-    memcpy(node->payload, console_msg, console_len);
+    __builtin_memcpy(node->payload, console_msg, console_len);
     if (file_msg && file_len > 0)
-        memcpy(node->payload + console_len, file_msg, file_len);
+        __builtin_memcpy(node->payload + console_len, file_msg, file_len);
     return node;
 }
 
@@ -183,7 +183,7 @@ static void async_note_drop(void)
     airy_mtx_unlock(&g_async.lock);
 }
 
-void log_async_configure(log_config_t *manager)
+void log_async_cfg(log_config_t *manager)
 {
     if (!manager || !manager->async_mode)
         return;
@@ -191,22 +191,8 @@ void log_async_configure(log_config_t *manager)
         manager->async_mode = false;
 }
 
-bool log_async_enqueue(log_level_t level, const char *console_msg, size_t console_len,
-                       const char *file_msg, size_t file_len)
+static bool async_link(log_async_node_t *node, log_level_t level)
 {
-    if (!console_msg || console_len == 0)
-        return true;
-    if (!g_async.mutex_ok)
-        return false;
-
-    log_async_node_t *node = async_node_new(level, console_msg, console_len, file_msg, file_len);
-    if (!node) {
-        if (level >= LOG_LEVEL_AUDIT)
-            return false;
-        async_note_drop();
-        return true;
-    }
-
     airy_mtx_lock(&g_async.lock);
     while (g_async.running && !g_async.stop && g_async.count >= g_async.capacity) {
         if (level >= LOG_LEVEL_AUDIT) {
@@ -235,6 +221,24 @@ bool log_async_enqueue(log_level_t level, const char *console_msg, size_t consol
     return true;
 }
 
+bool log_async_push(log_level_t level, const char *console_msg, size_t console_len,
+                    const char *file_msg, size_t file_len)
+{
+    if (!console_msg || console_len == 0)
+        return true;
+    if (!g_async.mutex_ok)
+        return false;
+
+    log_async_node_t *node = async_node_new(level, console_msg, console_len, file_msg, file_len);
+    if (!node) {
+        if (level >= LOG_LEVEL_AUDIT)
+            return false;
+        async_note_drop();
+        return true;
+    }
+    return async_link(node, level);
+}
+
 void log_async_flush(void)
 {
     if (!g_async.mutex_ok)
@@ -245,7 +249,7 @@ void log_async_flush(void)
     airy_mtx_unlock(&g_async.lock);
 }
 
-uint64_t log_async_dropped(void)
+uint64_t log_async_drop(void)
 {
     if (!g_async.mutex_ok)
         return 0;
@@ -255,7 +259,7 @@ uint64_t log_async_dropped(void)
     return dropped;
 }
 
-void log_async_set_paused(bool paused)
+void log_async_pause(bool paused)
 {
     if (!g_async.mutex_ok)
         return;
