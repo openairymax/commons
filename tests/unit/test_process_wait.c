@@ -20,8 +20,14 @@
 
 #include "platform.h"
 
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32)
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 #define TEST_ASSERT(cond, msg)                  \
     do {                                        \
@@ -34,6 +40,7 @@
 /* 子进程模式：由本二进制自身执行，避免 shell 解释与跨平台命令差异。 */
 #define CHILD_QUIT "child_quit"
 #define CHILD_SLEEP "child_sleep"
+#define CHILD_TREE "child_tree"
 
 /* 超时用例允许的分片抖动上限。 */
 #define CUT_SLACK_MS 900
@@ -69,6 +76,40 @@ static int case_early_exit(void)
 #endif
     return 0;
 }
+
+
+#if !defined(_WIN32)
+static int case_group_kill(void)
+{
+    char path[64];
+    char *argv[] = {(char *)g_self, (char *)CHILD_TREE, path, NULL};
+    airy_process_info_t proc;
+    int code = -1;
+    pid_t grand = -1;
+    int tries = 0;
+
+    snprintf(path, sizeof(path), "/tmp/airy_pg_%ld", (long)getpid());
+    TEST_ASSERT(airy_process_start(g_self, argv, NULL, &proc) == 0, "group: start");
+    while (tries++ < 100 && grand <= 0) {
+        FILE *f = fopen(path, "r");
+        if (f) {
+            if (fscanf(f, "%d", (int *)&grand) != 1)
+                grand = 0;
+            fclose(f);
+        }
+        if (grand <= 0)
+            airy_sleep_ms(20);
+    }
+    unlink(path);
+    TEST_ASSERT(grand > 0, "group: grandchild pid recorded");
+    TEST_ASSERT(airy_process_kill(&proc) == 0, "group: kill ok");
+    TEST_ASSERT(airy_process_wait(&proc, 5000, &code) == 0, "group: reap child");
+    airy_process_close_pipes(&proc);
+    airy_sleep_ms(50);
+    TEST_ASSERT(kill(grand, 0) != 0 && errno == ESRCH, "group: grandchild killed");
+    return 0;
+}
+#endif
 
 static int case_timeout(void)
 {
@@ -126,6 +167,22 @@ int main(int argc, char **argv)
 {
     g_self = argv[0];
 
+#if !defined(_WIN32)
+    if (argc > 3 && strcmp(argv[1], CHILD_TREE) == 0) {
+        pid_t g = fork();
+        if (g == 0) {
+            airy_sleep_ms(60000);
+            _exit(0);
+        }
+        FILE *f = fopen(argv[2], "w");
+        if (f) {
+            fprintf(f, "%d\n", (int)g);
+            fclose(f);
+        }
+        airy_sleep_ms(60000);
+        return 0;
+    }
+#endif
     if (argc > 1 && strcmp(argv[1], CHILD_QUIT) == 0) {
         return 7;
     }
@@ -147,5 +204,10 @@ int main(int argc, char **argv)
     if (case_early_exit() != 0) {
         return 1;
     }
+#if !defined(_WIN32)
+    if (case_group_kill() != 0) {
+        return 1;
+    }
+#endif
     return case_timeout();
 }

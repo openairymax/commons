@@ -175,7 +175,24 @@ int airy_process_wait(airy_process_info_t *proc, uint32_t timeout_ms, int *exit_
 
 int airy_process_kill(airy_process_info_t *proc)
 {
-    return kill(proc->pid, SIGKILL);
+    pid_t pid;
+    int rc;
+
+    if (!proc || proc->pid <= 0)
+        return AIRY_EINVAL;
+    pid = (pid_t)proc->pid;
+    rc = kill(-pid, SIGTERM);
+    if (rc != 0)
+        rc = kill(pid, SIGTERM);
+    if (rc == 0) {
+        airy_sleep_ms(50);
+        rc = kill(-pid, SIGKILL);
+        if (rc != 0)
+            rc = kill(pid, SIGKILL);
+    }
+    if (rc != 0 && errno == ESRCH)
+        return 0;
+    return rc;
 }
 
 void airy_process_close_pipes(airy_process_info_t *proc)
@@ -368,6 +385,9 @@ int airy_process_spawn(const char *executable, char *const argv[],
         goto fail;
     if (pid == 0)
         spawn_child(executable, argv, opt, in_pipe, out_pipe, err_pipe);
+
+    /* parent: 与子进程竞态收敛到同一进程组，保证 kill(-pid) 一定命中。 */
+    (void)setpgid(pid, pid);
 
     /* parent: drop child ends, keep parent ends */
     airy_pipe_close(&in_pipe[0]);
