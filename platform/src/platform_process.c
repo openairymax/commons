@@ -264,20 +264,39 @@ static size_t posix_take(int *fd, char *output, size_t output_size, size_t off)
     return airy_cap_copy(output, output_size, off, buf, (size_t)n);
 }
 
-/* 两个管道都 EOF 后唯一正常的回收点：先排空、后 waitpid。子进程已退出时
- * 管道里仍可能有未读数据，提前回收会丢输出（tool_d Test 1 间歇失败的根因）；
- * 阻塞 waitpid 同时关掉了 EOF 与回收之间的竞态窗口。 */
-static int posix_reap(airy_process_info_t *proc)
+/* 两个管道都 EOF 后仍需在 deadline 与取消约束内回收：非阻塞 waitpid
+ * 轮询，超时先杀进程组再阻塞收割，避免 close(1/2) 的子进程卡死调用方。 */
+static int posix_reap(airy_process_info_t *proc, airy_cancel_token_t *tok,
+                      uint64_t deadline_ms, int *timed_out)
 {
-    int status = 0;
+    for (;;) {
+        int status = 0;
+        pid_t r = waitpid(proc->pid, &status, WNOHANG);
 
-    if (waitpid(proc->pid, &status, 0) != proc->pid)
-        return -1;
-    if (WIFEXITED(status))
-        return WEXITSTATUS(status);
-    if (WIFSIGNALED(status))
-        return -WTERMSIG(status);
-    return -1;
+        if (r == proc->pid) {
+            if (WIFEXITED(status))
+                return WEXITSTATUS(status);
+            if (WIFSIGNALED(status))
+                return -WTERMSIG(status);
+            return -1;
+        }
+        if (r < 0 && errno != EINTR)
+            return -1;
+        if (tok && airy_cancel_token_is_canceled(tok)) {
+            airy_process_kill(proc);
+            (void)waitpid(proc->pid, &status, 0);
+            return AIRY_PROCESS_RC_CANCELED;
+        }
+        if (!*timed_out && deadline_ms > 0 && airy_time_ms() >= deadline_ms) {
+            *timed_out = 1;
+            airy_process_kill(proc);
+        }
+        if (*timed_out) {
+            (void)waitpid(proc->pid, &status, 0);
+            return WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
+        }
+        airy_sleep_ms(10);
+    }
 }
 
 /* 一轮事件循环：判取消 → 判超时 → 等可读 → 摘取 → 判 EOF。返回非 0 表示
@@ -303,7 +322,7 @@ static int posix_cycle(airy_process_info_t *proc, airy_cancel_token_t *tok,
     }
     max_fd = posix_rfds(proc, &rfds);
     if (max_fd < 0) {
-        *status = posix_reap(proc);
+        *status = posix_reap(proc, tok, deadline_ms, timed_out);
         return 0;
     }
     ready = posix_wait(max_fd, &rfds, deadline_ms);

@@ -41,6 +41,7 @@
 #define CHILD_QUIT "child_quit"
 #define CHILD_SLEEP "child_sleep"
 #define CHILD_TREE "child_tree"
+#define CHILD_NOPIPE "child_nopipe"
 
 /* 超时用例允许的分片抖动上限。 */
 #define CUT_SLACK_MS 900
@@ -107,6 +108,21 @@ static int case_group_kill(void)
     airy_process_close_pipes(&proc);
     airy_sleep_ms(50);
     TEST_ASSERT(kill(grand, 0) != 0 && errno == ESRCH, "group: grandchild killed");
+    return 0;
+}
+#endif
+
+
+#if !defined(_WIN32)
+static int case_capture_pipe_eof(void)
+{
+    char *argv[] = {(char *)g_self, (char *)CHILD_NOPIPE, NULL};
+    char out[64] = "x";
+    uint64_t t0 = airy_time_ms();
+    int rc = airy_process_run_capture(g_self, argv, NULL, 300, out, sizeof(out));
+    uint64_t dt = airy_time_ms() - t0;
+    TEST_ASSERT(rc == -2, "capture: pipe EOF must still honor timeout");
+    TEST_ASSERT(dt >= 250 && dt < 1200, "capture: timeout prompt");
     return 0;
 }
 #endif
@@ -183,6 +199,14 @@ int main(int argc, char **argv)
         return 0;
     }
 #endif
+#if !defined(_WIN32)
+    if (argc > 1 && strcmp(argv[1], CHILD_NOPIPE) == 0) {
+        close(1);
+        close(2);
+        airy_sleep_ms(5000);
+        return 0;
+    }
+#endif
     if (argc > 1 && strcmp(argv[1], CHILD_QUIT) == 0) {
         return 7;
     }
@@ -206,6 +230,9 @@ int main(int argc, char **argv)
     }
 #if !defined(_WIN32)
     if (case_group_kill() != 0) {
+        return 1;
+    }
+    if (case_capture_pipe_eof() != 0) {
         return 1;
     }
 #endif
