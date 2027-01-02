@@ -4,7 +4,7 @@
 /*
  *
  * @file error_codes_exec.h
- * @brief 执行/工具层错误码（-500 到 -511）。
+ * @brief 执行/工具层错误码（-500 到 -512）。
  *
  * 由 error_codes.h 统一引入；每个宏沿用冲突检测式守卫（#ifdef 命中即
  * #error），取值以本头为唯一权威（SSoT）。
@@ -61,5 +61,9 @@
 #error "AIRY_ERR_EXEC_INPUT: duplicate SSoT definition"
 #endif
 #define AIRY_ERR_EXEC_INPUT (-511)
+#ifdef AIRY_ERR_SANDBOX_UNAVAILABLE
+#error "AIRY_ERR_SANDBOX_UNAVAILABLE: duplicate SSoT definition"
+#endif
+#define AIRY_ERR_SANDBOX_UNAVAILABLE (-512)
 
 #endif /* AIRY_RT_UTILS_ERROR_CODES_EXEC_H */

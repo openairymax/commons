@@ -180,6 +180,8 @@ static const error_info_t g_error_info[] = {
      AIRY_ERR_SEVERITY_ERROR},
     {AIRY_ERR_EXEC_INPUT, "ERR_EXEC_INPUT", "Plan input binding unresolved", "计划输入绑定未解析",
      AIRY_ERR_SEVERITY_ERROR},
+    {AIRY_ERR_SANDBOX_UNAVAILABLE, "ERR_SANDBOX_UNAVAILABLE", "Sandbox unavailable",
+     "沙箱装配失败或不可用", AIRY_ERR_SEVERITY_ERROR},
 
     {AIRY_ERR_MEM_WRITE, "ERR_MEM_WRITE", "Memory write error", "内存写入错误",
      AIRY_ERR_SEVERITY_ERROR},
